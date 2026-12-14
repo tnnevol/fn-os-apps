@@ -505,7 +505,24 @@ async function downloadStage(task, pkg) {
   const headers = existing > 0 ? { Range: `bytes=${existing}-` } : {}
   if (existing > 0) log(task, `从 ${existing} 字节续传`)
 
-  const response = await fetch(url, { headers, redirect: 'follow' })
+  /**
+   * 连不上上游时给出可操作的提示。
+   *
+   * 不包这层，Node 只会抛「fetch failed」——用户完全看不出该去做什么。
+   * 下载地址固定指向本机 5678（小雅容器），连不上最常见的原因就是
+   * 容器还没创建或没启动。
+   */
+  let response
+  try {
+    response = await fetch(url, { headers, redirect: 'follow' })
+  }
+  catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(
+      `无法连接下载地址（${url}）：${reason}。`
+      + '小雅元数据由本机小雅服务提供，请先到「小雅服务」确认容器已创建并启动，再重试下载',
+    )
+  }
   if (!response.ok && response.status !== 206) {
     throw new Error(`下载失败（HTTP ${response.status}），请确认小雅服务已启动且账号授权有效`)
   }
