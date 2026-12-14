@@ -13,7 +13,20 @@
       <span class="folder-picker__path">
         <code>{{ breadcrumb }}</code>
       </span>
-      <ElButton size="small" :loading="loading" @click="reload">刷新</ElButton>
+      <!-- 纯图标按钮：text 类型去掉边框，含义由 tooltip 补上 -->
+      <ElTooltip content="刷新" placement="top" :show-after="300">
+        <ElButton
+          size="small"
+          text
+          circle
+          :loading="loading"
+          aria-label="刷新"
+          class="folder-picker__refresh"
+          @click="reload"
+        >
+          <ElIcon><Refresh /></ElIcon>
+        </ElButton>
+      </ElTooltip>
       <ElButton size="small" type="primary" plain @click="createVisible = true">
         新建文件夹
       </ElButton>
@@ -45,7 +58,7 @@
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue'
   import { ElMessage } from 'element-plus'
-  import { Folder } from '@element-plus/icons-vue'
+  import { Folder, Refresh } from '@element-plus/icons-vue'
   import { createAliyunFolder, fetchAliyunFolders, type AliyunFolder } from '@/api/xiaoya'
 
   const emit = defineEmits<{ picked: [id: string, name: string] }>()
