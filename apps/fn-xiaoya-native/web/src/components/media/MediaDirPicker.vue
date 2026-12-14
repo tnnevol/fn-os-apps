@@ -13,41 +13,25 @@
 -->
 <template>
   <div class="media-dir">
-    <!-- 未配置目录：引导授权 -->
-    <ElAlert
-      v-if="!state.configured"
-      type="warning"
-      show-icon
-      :closable="false"
-      title="还没有选择元数据目录"
-      description="小雅的元数据（影片刮削信息）需要放在你指定的目录里。请先授权一个目录，再进行下载与解压。"
-      class="media-dir__alert"
-    />
-
+    <!--
+      未配置时不再堆提示条：用一条空状态占位说明「还没选」，
+      具体怎么做交给左侧按钮自己表达（点下去没有宿主支持时会给出提示）。
+    -->
     <div class="media-dir__bar">
-      <div class="media-dir__current">
-        <span class="media-dir__label">当前目录</span>
-        <code v-if="state.path" class="media-dir__path">{{ state.path }}</code>
-        <span v-else class="media-dir__empty">未配置</span>
-      </div>
       <div class="media-dir__buttons">
         <ElButton type="primary" :loading="picking" @click="pickFolder"> 选择目录 </ElButton>
         <ElButton v-if="state.authAvailable" :loading="loadingRoots" @click="openRoots">
           已有授权目录
         </ElButton>
       </div>
+      <div class="media-dir__current">
+        <code v-if="state.path" class="media-dir__path">{{ state.path }}</code>
+        <span v-else class="media-dir__empty">
+          <ElIcon><FolderOpened /></ElIcon>
+          未选择元数据目录
+        </span>
+      </div>
     </div>
-
-    <!-- 开发环境说明：避免用户以为功能坏了 -->
-    <ElAlert
-      v-if="!state.authAvailable"
-      type="info"
-      show-icon
-      :closable="false"
-      title="当前环境不支持目录授权"
-      description="目录选择器依赖飞牛桌面宿主。请在飞牛中打开本应用完成授权；开发环境可使用默认目录继续调试其它功能。"
-      class="media-dir__alert"
-    />
 
     <!-- 已授权目录列表 -->
     <div v-if="roots.length > 0" class="media-dir__roots">
@@ -67,8 +51,9 @@
 <script setup lang="ts">
   import { onMounted, onUnmounted, ref } from 'vue'
   import { ElMessage } from 'element-plus'
+  import { FolderOpened } from '@element-plus/icons-vue'
   import { fetchMediaDir, fetchMediaRoots, saveMediaDir, type MediaDirState } from '@/api/xiaoya'
-  import { onAuthCallback, pickSharedFolder } from '@/utils/trimAuth'
+  import { onAuthCallback, pickSharedFolder, warmupTrim } from '@/utils/trimAuth'
 
   defineOptions({ name: 'MediaDirPicker' })
 
@@ -236,7 +221,12 @@
   })
 
   // SDK 握手已在应用启动时预热（见 main.ts），这里只加载目录配置
-  onMounted(load)
+  onMounted(() => {
+    void load()
+    // SDK 握手最长约 9s（非宿主环境要等 1.5s+5s+1.5s 三轮探测才放弃）。
+    // 进入页面就开始预热，用户点按钮时通常已经就绪，不必干等。
+    void warmupTrim()
+  })
 
   onUnmounted(stopAuthListen)
 
@@ -251,12 +241,12 @@
       border-radius: 10px;
     }
 
+    // 按钮在左、路径紧随其后：先操作、后看结果，与页面其它表单一致
     &__bar {
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
       align-items: center;
-      justify-content: space-between;
     }
 
     &__current {
@@ -279,7 +269,11 @@
       word-break: break-all;
     }
 
+    // 未配置时的占位：图标 + 一句说明，不额外堆提示条
     &__empty {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       font-size: 13px;
       color: var(--el-text-color-secondary);
     }

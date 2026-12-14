@@ -111,12 +111,29 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined>
  * @param sdk SDK 实例
  * @returns 是否走独立浏览器路径
  */
-function resolveStandalone(sdk: TrimApp): boolean {
-  // 宿主内嵌时 window.parent !== window，这是最可靠的信号
+async function resolveStandalone(sdk: TrimApp): Promise<boolean> {
+  // 宿主内嵌时 window.parent !== window，这是最可靠的物理事实，优先用它
   const inIframe = typeof window !== 'undefined' && window.parent !== window
   if (inIframe) return false
-  // 顶层页面：SDK 明确说「在宿主内」时才认为不是独立浏览器
-  return sdk.isStandaloneWeb !== false
+
+  // 顶层页面：向 SDK 询问宿主能力。
+  //
+  // 不能用 isStandaloneWeb 判断：它在构造函数里初值为 false，
+  // 只有 init() 完成后才可能变 true（isStandaloneWeb = osConnector === null）。
+  // 初始化未完成时读到 false，会被误判成「在宿主内」，于是去调只存在于
+  // iframe/host 环境下的 pickSharedFile，报 "Host bridge is not available"。
+  //
+  // getHostCapabilities() 内部有 5s 超时，返回 runtime 是 SDK 自己的权威结论：
+  // - desktop：确实是飞牛桌面宿主（虽然不在 iframe 里，例如被单独打开）
+  // - web / unknown：没有可用宿主，按独立浏览器处理
+  try {
+    const caps = await sdk.getHostCapabilities()
+    return caps.runtime !== 'desktop'
+  }
+  catch {
+    // 连能力都问不到，说明没有任何宿主通道，按独立浏览器处理
+    return true
+  }
 }
 
 /**
@@ -127,7 +144,15 @@ function resolveStandalone(sdk: TrimApp): boolean {
 export async function isHostAvailable(): Promise<boolean> {
   const sdk = await getSdk()
   if (sdk === null) return false
-  return !resolveStandalone(sdk)
+  // 与 pickSharedFolder 用同一套判据：只有 runtime === 'desktop' 才算宿主可用。
+  // 若按 isStandaloneWeb 推断，开发环境会被误判成「支持授权」，点了没反应。
+  try {
+    const caps = await sdk.getHostCapabilities()
+    return caps.runtime === 'desktop'
+  }
+  catch {
+    return false
+  }
 }
 
 /**
@@ -167,10 +192,26 @@ export async function pickSharedFolder(): Promise<PickResult> {
     return { supported: false, paths: [], reason: '当前环境无法加载飞牛 SDK' }
   }
 
-  if (resolveStandalone(sdk)) {
+  // 开发环境没有网关，也就没有 /app-auth/* 路由：
+  // 打开授权窗口只会得到 404 空白页。直接给出可执行的提示。
+  if (import.meta.env.DEV) {
+    if (import.meta.env.XIAOYA_DEV_HOST === 'true') return pickViaHost(sdk)
+    return {
+      supported: false,
+      paths: [],
+      reason: '开发环境没有飞牛目录授权能力，请在飞牛桌面中打开本应用完成授权'
+    }
+  }
+
+  if (await resolveStandalone(sdk)) {
     return openAuthWindow(sdk)
   }
 
+  return pickViaHost(sdk)
+}
+
+/** 走宿主直调 pickSharedFile 路径。 */
+async function pickViaHost(sdk: TrimApp): Promise<PickResult> {
   try {
     const result = await sdk.pickSharedFile({
       // 侧边栏分组顺序即展示顺序；只给用户可能放元数据的几处
@@ -188,7 +229,7 @@ export async function pickSharedFolder(): Promise<PickResult> {
       return {
         supported: true,
         paths: [],
-        reason: result.message || '授权失败：需要管理员权限'
+        reason: result.msg || '授权失败：需要管理员权限'
       }
     }
 
@@ -200,7 +241,8 @@ export async function pickSharedFolder(): Promise<PickResult> {
       return { supported: true, paths: [], reason: '没有选择目录' }
     }
     return { supported: true, paths }
-  } catch (error) {
+  }
+  catch (error) {
     return {
       supported: true,
       paths: [],
