@@ -649,6 +649,19 @@
   }
 
   async function run() {
+    // 后端会校验这几项，但等用户点了才报错不如当场说清楚缺什么
+    if (!mediaDirReady.value) {
+      ElMessage.warning('请先在「设置 → 常规设置」授权元数据目录')
+      return
+    }
+    if (form.value.enabled !== true) {
+      ElMessage.warning('请先开启「启用同步」并保存')
+      return
+    }
+    if (form.value.paths.length === 0) {
+      ElMessage.warning('请至少选择一个要同步的目录')
+      return
+    }
     starting.value = true
     try {
       await runSync()

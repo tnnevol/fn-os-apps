@@ -124,13 +124,15 @@
                   :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
                 />
                 <!-- 转存目录只能从网盘里挑，不让人手输 40 位十六进制串 -->
+                <!-- 点击前先校验 Refresh Token：没有它列不出目录，
+                     与其弹出空壳对话框再报错，不如当场说清缺什么 -->
                 <ElButton
                   v-if="row.key === 'transferFolderId'"
                   size="small"
                   type="primary"
                   plain
                   class="pan__pick-folder"
-                  @click="folderVisible = true"
+                  @click="openFolderPicker"
                 >
                   选择
                 </ElButton>
@@ -521,6 +523,21 @@
    */
   /** 转存目录选择对话框 */
   const folderVisible = ref(false)
+
+  /**
+   * 打开转存目录选择器前的必要前置条件。
+   *
+   * 列目录要用 Refresh Token 换 access_token；没有它，
+   * 弹窗打开后只会显示一句「未配置」的空列表，用户还得再找一遍原因。
+   * 这里先拦住并直接告诉他去哪配。
+   */
+  function openFolderPicker() {
+    if (config.value.secrets?.refreshToken?.configured !== true) {
+      ElMessage.warning('请先完成阿里云盘授权（Refresh Token），再选择转存目录')
+      return
+    }
+    folderVisible.value = true
+  }
 
   /** 选中目录后写入 transferFolderId 并关闭对话框。 */
   async function onFolderPicked(id: string, name: string) {

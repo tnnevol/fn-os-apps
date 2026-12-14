@@ -161,23 +161,32 @@
     return root.children ?? []
   }
 
-  /** 打开弹框并拉取一次已授权目录。 */
+  /**
+   * 打开弹框并拉取一次已授权目录。
+   *
+   * 先拉数据、成功后才开弹框：拿不到授权列表时直接提示即可，
+   * 不必先弹一个空壳再让用户关掉。
+   */
   async function openRoots() {
-    rootsVisible.value = true
     loadingRoots.value = true
     try {
       const res = await fetchMediaRoots()
       if (!res.data.available) {
         ElMessage.warning(res.data.reason || '无法读取授权目录')
-        roots.value = []
-        rootTree.value = []
         return
       }
-      roots.value = res.data.paths
+      const paths = res.data.paths
+      if (paths.length === 0) {
+        ElMessage.warning('当前没有已授权的目录，请先选择目录完成授权')
+        return
+      }
+      roots.value = paths
       rootTree.value = buildTree(roots.value)
       // 当前目录若在授权列表里，默认选中它
-      selectedRoot.value = roots.value.includes(state.value.root) ? state.value.root : ''
-    } finally {
+      selectedRoot.value = paths.includes(state.value.root) ? state.value.root : ''
+      rootsVisible.value = true
+    }
+    finally {
       loadingRoots.value = false
     }
   }
