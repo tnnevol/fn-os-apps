@@ -1,2 +1,8 @@
 # 前端构建产物：vite build 输出到 app/ui/dist，打包时重新生成，不进版本库
 app/ui/dist
+
+# 生产构建配置必须入库：VITE_BASE_URL 决定网关下的资源路径，
+# 缺失时 Vite 回落到 /，构建出的包在飞牛网关下资源全部 404（白屏）。
+# 该文件只含构建期常量，无任何密钥。
+!web/.env.production
+!web/.env
