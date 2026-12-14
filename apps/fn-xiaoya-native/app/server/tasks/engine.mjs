@@ -20,13 +20,14 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statfsSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { badRequest, conflict, notFound } from '../http/respond.mjs'
 import { extractWithGlue } from '../docker/manager.mjs'
-import { embyConfigDir, ensureDirs, mediaRoot, stateDir, tempDir, xiaoyaMediaDir } from '../paths.mjs'
+import { embyConfigDir, ensureDirs, isDev, mediaRoot, stateDir, tempDir, xiaoyaMediaDir } from '../paths.mjs'
 import { resolveMediaDir } from '../trim/media-dir.mjs'
 
 const LOG_LIMIT = 400
@@ -45,6 +46,67 @@ const MIN_PACKAGE_BYTES = {
   '115.mp4': 16 * 1000 * 1000,
   '蓝光原盘.mp4': 4_200_000,
   'config.mp4': 3_200_000,
+}
+
+/**
+ * 所有元数据包的通用下限。
+ *
+ * PACKAGES 里新增过 json/music/短剧 三个包，但上面的精确体积门槛没跟上，
+ * 导致它们走的是 `minimum === undefined` 分支——等于完全不校验，
+ * 上游返回几十 KB 的 HTML 错误页也会被当成下载成功。
+ * 精确门槛按包维护、会有遗漏，这里再加一层与包无关的兜底：
+ * 任何真实元数据压缩包都远大于 128 KB，而错误页远小于它。
+ */
+const GENERIC_MIN_PACKAGE_BYTES = 128 * 1000
+
+/** 该包生效的最小体积：精确门槛优先，否则用通用下限。 */
+export function minBytesOf(name) {
+  return MIN_PACKAGE_BYTES[name] ?? GENERIC_MIN_PACKAGE_BYTES
+}
+
+/**
+ * 把字节数格式化成可读文本。
+ *
+ * 下载失败提示里要告诉用户「拿到 4.2 KB，正常应有 30 MB」，
+ * 直接写字节数没人看得懂。这里是 engine 模块内部使用的私有实现，
+ * 不复用前端那份——后端不依赖任何浏览器代码。
+ *
+ * @param {number} bytes 字节数
+ * @returns {string} 例：`4.2 KB`、`30 MB`
+ */
+export function formatBytes(bytes) {
+  const n = Number(bytes)
+  if (!Number.isFinite(n) || n < 0) return `${bytes} B`
+  if (n < 1024) return `${n} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = n / 1024
+  let index = 0
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024
+    index += 1
+  }
+  return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[index]}`
+}
+
+/**
+ * 元数据落盘卷的剩余字节数。
+ *
+ * 下载前按响应头里的包大小再判一次空间，避免下到 99% 才失败。
+ * 探测失败（路径不存在、平台不支持）返回 null，由调用方跳过判断——
+ * 宁可少一次预检，也不能因为读不到空间就不让下载。
+ *
+ * @returns {number | null}
+ */
+export function freeBytes() {
+  try {
+    // 用 mediaRoot 而不是 xiaoyaMediaDir：下载临时文件与解压都在它下面，
+    // 且 mediaRoot 由 ensureDirs 保证存在，能稳定拿到结果。
+    const stats = statfsSync(mediaRoot)
+    return Number(stats.bavail) * Number(stats.bsize)
+  }
+  catch {
+    return null
+  }
 }
 
 /** 任务表：id → 任务对象。 */
@@ -455,8 +517,8 @@ async function downloadStage(task, pkg) {
    * 小雅未就绪时返回的是 HTML 页面，content-length 只有几十 KB。
    */
   const expectLength = Number(response.headers.get('content-length') ?? 0)
-  const minimumBytes = MIN_PACKAGE_BYTES[pkg.name]
-  if (minimumBytes !== undefined && expectLength > 0 && expectLength < minimumBytes) {
+  const minimumBytes = minBytesOf(pkg.name)
+  if (expectLength > 0 && expectLength < minimumBytes) {
     throw new Error(
       `下载地址返回的内容只有 ${formatBytes(expectLength)}，远小于正常的 ${formatBytes(minimumBytes)}。`
       + '实际返回的是错误页或提示图（不是压缩包），通常因小雅容器尚未就绪或账号授权失效。'
@@ -522,8 +584,8 @@ async function downloadStage(task, pkg) {
    *
    * 那种情况 HTTP 状态是 200、字节数也收得完整，只有体积能识破。
    */
-  const minimum = MIN_PACKAGE_BYTES[pkg.name]
-  if (minimum !== undefined && received < minimum) {
+  const minimum = minBytesOf(pkg.name)
+  if (received < minimum) {
     rmSync(partial, { force: true })
     throw new Error(
       `下载内容异常：${pkg.name} 只有 ${formatBytes(received)}，`
@@ -675,7 +737,7 @@ function runSevenZip(binary, archive, targetRoot, dir, task) {
       // 7z 正常输出极多，只记录关键行，避免日志被刷屏
       for (const line of text.split('\n')) {
         const trimmed = line.trim()
-        if (/^(Error|ERROR|Cannot|No space|Disk full)/.test(trimmed)) log(task, trimmed)
+        if (/^(?:Error|ERROR|Cannot|No space|Disk full)/.test(trimmed)) log(task, trimmed)
       }
     }
     child.stdout.on('data', onData)

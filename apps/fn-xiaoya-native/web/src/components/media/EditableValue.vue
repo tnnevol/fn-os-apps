@@ -21,7 +21,7 @@
       v-if="!editing"
       class="editable__view"
       :class="{ 'editable__view--empty': !displayText }"
-      :title="`双击编辑：${label}`"
+      :title="viewTitle"
       @dblclick="beginEdit"
     >
       <span v-if="displayText" :class="{ editable__mono: mono }">{{ displayText }}</span>
@@ -103,6 +103,18 @@
   const draft = ref('')
 
   /** 只读态展示的文本。 */
+  /**
+   * 只读态提示语。
+   *
+   * 长值（转存目录 ID、Token）在窄表格里会被截断成单行，
+   * 必须能在 title 里看到全文，否则用户无法核对；
+   * 密钥类字段 displayText 本身已是掩码，不泄露明文。
+   */
+  const viewTitle = computed(() => {
+    const editHint = `双击编辑：${props.label}`
+    return displayText.value ? `${displayText.value}\n${editHint}` : editHint
+  })
+
   const displayText = computed(() => {
     if (props.configured) return props.masked !== '' ? props.masked : '已配置'
     // 非密钥字段即使未标记 configured 也直接展示值
@@ -171,9 +183,20 @@
 
 <style lang="scss" scoped>
   .editable {
+    /*
+     * flex 子项默认 min-width:auto，不会缩到内容宽度以下。
+     * 缺了这条，40 位转存目录 ID 会撑开整个单元格，把同行的
+     * 「选择」按钮顶到表格右侧之外（实测按钮 x=1203、表格右边缘 1070），
+     * 按钮虽然在 DOM 里、也在行内，用户却看不到也点不到。
+     */
+    min-width: 0;
+
     &__view {
+      min-width: 0;
+      max-width: 100%;
       min-height: 24px;
       padding: 2px 4px;
+      overflow: hidden;
       cursor: text;
       border-radius: 4px;
       transition: background 0.15s;
@@ -187,10 +210,19 @@
       }
     }
 
+    /*
+     * 等宽长值默认单行省略。
+     * 原来用 word-break: break-all，40 位的转存目录 ID 会被折成三行，
+     * 把表格行撑到 109px 并把行内「选择」按钮挤出可视区。
+     * 全文靠 title 提供。
+     */
     &__mono {
+      display: block;
+      overflow: hidden;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
-      word-break: break-all;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     &__edit {

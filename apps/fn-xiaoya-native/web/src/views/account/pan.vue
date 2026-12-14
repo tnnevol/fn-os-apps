@@ -25,8 +25,11 @@
     />
 
     <GlassPanel title="阿里云盘">
+      <!-- 状态表格要放 40 位的转存目录 ID 和行内「选择」按钮，
+           三列等分（各 8）时表格最小宽度 330px 会超出 268px 的列宽被裁剪，
+           按钮正好落在裁剪区里点不到。这里给表格多分两格。 -->
       <ElRow :gutter="24">
-        <ElCol :xs="24" :md="8">
+        <ElCol :xs="24" :md="7">
           <div class="pan__scan">
             <template v-if="ali.qr !== null">
               <QrCanvas :content="ali.qr" :size="160" />
@@ -52,7 +55,7 @@
           Open Token 与 Refresh Token 是两套独立授权，但操作方式一样，
           并排放比上下两张卡更容易理解「这是同一件事的两种凭据」。
         -->
-        <ElCol :xs="24" :md="8">
+        <ElCol :xs="24" :md="7">
           <div class="pan__scan">
             <template v-if="openToken.qrImage !== '' || openToken.qr !== null">
               <img
@@ -60,7 +63,7 @@
                 :src="openToken.qrImage"
                 alt="Open Token 授权二维码"
                 class="pan__qr-image"
-              >
+              />
               <QrCanvas v-else :content="openToken.qr ?? ''" :size="160" />
               <p class="pan__state">{{ openTokenStatusText }}</p>
               <div class="pan__actions">
@@ -84,7 +87,7 @@
           </div>
         </ElCol>
 
-        <ElCol :xs="24" :md="8">
+        <ElCol :xs="24" :md="10">
           <!-- 状态挂在各自字段行上：标题只给一个笼统结论时，
                用户看不出到底是哪个凭据有效 -->
           <h4 class="pan__label">当前状态</h4>
@@ -103,7 +106,12 @@
                   >
                     {{ healthLabel(fieldHealth(row)!.status) }}
                   </ElTag>
-                  <ElTag v-else-if="row.healthKey && healthLoading" type="info" effect="plain" size="small">
+                  <ElTag
+                    v-else-if="row.healthKey && healthLoading"
+                    type="info"
+                    effect="plain"
+                    size="small"
+                  >
                     检测中…
                   </ElTag>
                 </span>
@@ -112,31 +120,31 @@
             <ElTableColumn label="值" min-width="180">
               <template #default="{ row }">
                 <div class="pan__value-cell">
-                <EditableValue
-                  :label="row.label"
-                  :masked="row.masked"
-                  :configured="row.configured"
-                  :secret="row.secret"
-                  :multiline="row.multiline"
-                  :placeholder="row.placeholder"
-                  :value="row.value"
-                  :on-save="(v) => onEdit(row.key, v)"
-                  :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
-                />
-                <!-- 转存目录只能从网盘里挑，不让人手输 40 位十六进制串 -->
-                <!-- 点击前先校验 Refresh Token：没有它列不出目录，
+                  <EditableValue
+                    :label="row.label"
+                    :masked="row.masked"
+                    :configured="row.configured"
+                    :secret="row.secret"
+                    :multiline="row.multiline"
+                    :placeholder="row.placeholder"
+                    :value="row.value"
+                    :on-save="(v) => onEdit(row.key, v)"
+                    :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
+                  />
+                  <!-- 转存目录只能从网盘里挑，不让人手输 40 位十六进制串 -->
+                  <!-- 点击前先校验 Refresh Token：没有它列不出目录，
                      与其弹出空壳对话框再报错，不如当场说清缺什么 -->
-                <ElButton
-                  v-if="row.key === 'transferFolderId'"
-                  size="small"
-                  type="primary"
-                  plain
-                  class="pan__pick-folder"
-                  @click="openFolderPicker"
-                >
-                  选择
-                </ElButton>
-              </div>
+                  <ElButton
+                    v-if="row.key === 'transferFolderId'"
+                    size="small"
+                    type="primary"
+                    plain
+                    class="pan__pick-folder"
+                    @click="openFolderPicker"
+                  >
+                    选择
+                  </ElButton>
+                </div>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -207,7 +215,12 @@
                   >
                     {{ healthLabel(fieldHealth(row)!.status) }}
                   </ElTag>
-                  <ElTag v-else-if="row.healthKey && healthLoading" type="info" effect="plain" size="small">
+                  <ElTag
+                    v-else-if="row.healthKey && healthLoading"
+                    type="info"
+                    effect="plain"
+                    size="small"
+                  >
                     检测中…
                   </ElTag>
                 </span>
@@ -259,7 +272,12 @@
                   >
                     {{ healthLabel(fieldHealth(row)!.status) }}
                   </ElTag>
-                  <ElTag v-else-if="row.healthKey && healthLoading" type="info" effect="plain" size="small">
+                  <ElTag
+                    v-else-if="row.healthKey && healthLoading"
+                    type="info"
+                    effect="plain"
+                    size="small"
+                  >
                     检测中…
                   </ElTag>
                 </span>
@@ -299,7 +317,12 @@
                   >
                     {{ healthLabel(fieldHealth(row)!.status) }}
                   </ElTag>
-                  <ElTag v-else-if="row.healthKey && healthLoading" type="info" effect="plain" size="small">
+                  <ElTag
+                    v-else-if="row.healthKey && healthLoading"
+                    type="info"
+                    effect="plain"
+                    size="small"
+                  >
                     检测中…
                   </ElTag>
                 </span>
@@ -417,12 +440,16 @@
   // mytoken.txt 必须 32 位、myopentoken.txt 只能是 280/335 位、folder id 40 位
   const aliRows = computed<CredentialRow[]>(() => [
     {
-      ...secretRow('refreshToken', 'Refresh Token', '必须 32 位；扫码自动获取，或从阿里云盘网页端复制'),
-      healthKey: 'refreshToken',
+      ...secretRow(
+        'refreshToken',
+        'Refresh Token',
+        '必须 32 位；扫码自动获取，或从阿里云盘网页端复制'
+      ),
+      healthKey: 'refreshToken'
     },
     {
       ...secretRow('openToken', 'Open Token', '必须 280 或 335 位；需单独扫码获取 Open 授权', true),
-      healthKey: 'openToken',
+      healthKey: 'openToken'
     },
     plainRow(
       'opentokenUrl',
@@ -435,15 +462,18 @@
   ])
 
   const pan115Rows = computed<CredentialRow[]>(() => [
-    { ...secretRow('cookie115', '115 Cookie', 'UID=...; CID=...; SEID=...', true), healthKey: 'pan115' },
+    {
+      ...secretRow('cookie115', '115 Cookie', 'UID=...; CID=...; SEID=...', true),
+      healthKey: 'pan115'
+    }
   ])
 
   const quarkRows = computed<CredentialRow[]>(() => [
-    { ...secretRow('cookieQuark', '夸克 Cookie', '需包含 __pus 或 __kp', true), healthKey: 'quark' },
+    { ...secretRow('cookieQuark', '夸克 Cookie', '需包含 __pus 或 __kp', true), healthKey: 'quark' }
   ])
 
   const ucRows = computed<CredentialRow[]>(() => [
-    { ...secretRow('cookieUc', 'UC Cookie', '需包含 __pus / __kp / __puus', true), healthKey: 'uc' },
+    { ...secretRow('cookieUc', 'UC Cookie', '需包含 __pus / __kp / __puus', true), healthKey: 'uc' }
   ])
 
   /**
@@ -546,8 +576,7 @@
       ElMessage.success(`已设置转存目录：${name}`)
       folderVisible.value = false
       await loadConfig()
-    }
-    catch {
+    } catch {
       // 错误提示由 HTTP 层统一弹出，这里不重复
     }
   }
@@ -758,11 +787,9 @@
     try {
       const res = await fetchCredentialHealth()
       health.value = res.data
-    }
-    catch {
+    } catch {
       // 检测失败不影响页面其它功能，错误提示由 HTTP 层统一弹出
-    }
-    finally {
+    } finally {
       healthLoading.value = false
     }
   }
@@ -806,8 +833,7 @@
       qrApps.value = apps.data.apps
       defaultQrApp.value = apps.data.defaultApp
       pan.app = apps.data.defaultApp
-    }
-    catch {
+    } catch {
       qrApps.value = [{ value: 'alipaymini', label: '支付宝小程序（推荐）' }]
     }
     // 进入页面查一次凭据状态；不轮询
@@ -851,9 +877,15 @@
     // 值 + 行内「选择」按钮：EditableValue 根是块级 div，包一层 flex 才能同行
     &__value-cell {
       display: flex;
-      align-items: center;
       gap: 8px;
+      align-items: center;
       width: 100%;
+
+      /* min-width: 0 让内部长值可以收缩并省略，否则会把行内按钮挤出去 */
+      min-width: 0;
+
+      /* 兜底：万一内部仍有不可收缩的元素，裁掉而不是溢出到表格外 */
+      overflow: hidden;
     }
 
     &__pick-folder {

@@ -91,74 +91,23 @@
       if (result.paths.length === 0) {
         // 独立浏览器路径：授权在系统页完成，结果通过 postMessage 回来，
         // 这里只提示用户继续操作，不当成失败。
-        if (result.reason) ElMessage.info(result.reason)
+        // 没有 reason 时也必须说一句，否则点击看起来毫无反应。
+        ElMessage.info(result.reason || '已取消选择目录')
         return
       }
       await saveMediaDir({ root: result.paths[0] })
       ElMessage.success('元数据目录已设置')
       await load()
       emit('changed', state.value.path ?? '')
+    } catch (error) {
+      // 真机验收发现：pickSharedFolder 抛错时这里只有 finally，
+      // 结果按钮转一下就结束，用户看不到任何提示，像是点击无效。
+      ElMessage.error(
+        `打开目录选择器失败：${error instanceof Error ? error.message : String(error)}`
+      )
     } finally {
       picking.value = false
     }
-  }
-
-  /**
-   * 授权目录树节点。
-   *
-   * 后端返回的是扁平路径，按 / 分段还原成层级：
-   * 同一层级的相同前缀合并成同一个节点，避免根下出现一长串重复路径。
-   */
-  interface RootNode {
-    name: string
-    path: string
-    isDir: boolean
-    /** 只有「被授权的那个目录」本身可选，中间层级只用于展示结构 */
-    selectable: boolean
-    children?: RootNode[]
-  }
-
-  const rootTree = ref<RootNode[]>([])
-
-  /**
-   * 把扁平路径列表还原成树。
-   *
-   * 例：/vol2/1000/xiaoya-meta 与 /vol2/1000/music-古典
-   * → vol2 → 1000 → { xiaoya-meta, music-古典 }
-   *
-   * @param paths 已授权目录的完整路径
-   * @returns 树形结构
-   */
-  function buildTree(paths: string[]): RootNode[] {
-    const root: RootNode = { name: '', path: '', isDir: true, selectable: false, children: [] }
-
-    for (const full of paths) {
-      const segments = full.split('/').filter((seg) => seg !== '')
-      let current = root
-
-      segments.forEach((seg, index) => {
-        const isLast = index === segments.length - 1
-        const nodePath = `/${segments.slice(0, index + 1).join('/')}`
-        let child = current.children?.find((item) => item.name === seg)
-        if (child === undefined) {
-          child = {
-            name: seg,
-            path: nodePath,
-            isDir: true,
-            // 只有路径末尾才是「被授权的目录」本身
-            selectable: isLast,
-            children: []
-          }
-          current.children?.push(child)
-        } else if (isLast) {
-          // 某条授权路径恰是另一条的前缀时，把它也标为可选
-          child.selectable = true
-        }
-        current = child
-      })
-    }
-
-    return root.children ?? []
   }
 
   /**
@@ -181,20 +130,16 @@
         return
       }
       roots.value = paths
-      rootTree.value = buildTree(roots.value)
       // 当前目录若在授权列表里，默认选中它
       selectedRoot.value = paths.includes(state.value.root) ? state.value.root : ''
       rootsVisible.value = true
-    }
-    finally {
+    } catch (error) {
+      ElMessage.error(
+        `读取已授权目录失败：${error instanceof Error ? error.message : String(error)}`
+      )
+    } finally {
       loadingRoots.value = false
     }
-  }
-
-  /** 点击树节点：只有已授权目录本身可选。 */
-  function onNodeClick(data: RootNode) {
-    if (!data.selectable) return
-    selectedRoot.value = data.path
   }
 
   async function saveSelectedRoot() {
@@ -281,8 +226,8 @@
     // 未配置时的占位：图标 + 一句说明，不额外堆提示条
     &__empty {
       display: inline-flex;
-      align-items: center;
       gap: 6px;
+      align-items: center;
       font-size: 13px;
       color: var(--el-text-color-secondary);
     }

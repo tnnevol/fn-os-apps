@@ -11,7 +11,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createHash } from 'node:crypto'
 
 // 必须在导入被测模块之前设置：paths.mjs 在模块加载时就固化数据目录
 const dataDir = mkdtempSync(join(tmpdir(), 'fn-xiaoya-test-'))
@@ -20,10 +19,7 @@ process.env.XIAOYA_DEV = '1'
 
 const paths = await import('../app/server/paths.mjs')
 const store = await import('../app/server/config/store.mjs')
-const sign = await import('../app/server/config/sign.mjs')
-const manager = await import('../app/server/docker/manager.mjs')
 const engine = await import('../app/server/tasks/engine.mjs')
-const schedule = await import('../app/server/schedule/runner.mjs')
 const mediaDir = await import('../app/server/trim/media-dir.mjs')
 globalThis.__mediaDirModule = mediaDir
 
@@ -317,7 +313,6 @@ test('元数据同步：配置校验拒绝非法目录、并发数与时间格�
 
   // 合法值可保存并回读。
   // 开启同步需要已有元数据目录（否则定时任务无处写入），这里先建立该前提。
-  const mediaDirModule = await import('../app/server/trim/media-dir.mjs')
   const mediaStateFile = join(paths.stateDir, 'media-dir.json')
   writeFileSync(mediaStateFile, JSON.stringify({ root: paths.mediaRoot, subdir: 'xiaoya' }))
 
@@ -540,4 +535,42 @@ test('元数据同步：未授权目录时拒绝开启（避免定时任务每�
 
   // 关闭始终允许，不受目录状态影响
   assert.equal(meta.writeSyncConfig({ enabled: false }).enabled, false)
+})
+
+test('元数据包：每个包都必须有体积门槛（新增包不能绕过错误页检测）', async () => {
+  const engine = await import('../app/server/tasks/engine.mjs')
+
+  // 上游未就绪时返回的是几十 KB 的 HTML 错误页。
+  // 任何真实压缩包都远大于该体量，所以每个包都必须有门槛；
+  // 历史上 json/music/短剧 三个包漏配精确门槛，等于完全不校验。
+  for (const pkg of engine.PACKAGES) {
+    const min = engine.minBytesOf(pkg.name)
+    assert.equal(typeof min, 'number', `${pkg.name} 缺少体积门槛`)
+    assert.ok(min >= 100 * 1000, `${pkg.name} 门槛过低：${min}`)
+  }
+
+  // 精确配置仍然优先于通用下限
+  assert.equal(engine.minBytesOf('all.mp4'), 30 * 1000 * 1000)
+  // 未精确配置的包回落到通用下限
+  assert.equal(engine.minBytesOf('json.mp4'), engine.minBytesOf('短剧.mp4'))
+})
+
+test('任务引擎：formatBytes 与 freeBytes 可用（下载流程依赖它们）', async () => {
+  const engine = await import('../app/server/tasks/engine.mjs')
+
+  // 这两个函数曾在仓库里完全没有定义，而下载流程的预检与错误提示都在调用它们，
+  // 真机上一发起下载就会直接 ReferenceError。
+  assert.equal(typeof engine.formatBytes, 'function')
+  assert.equal(typeof engine.freeBytes, 'function')
+
+  assert.equal(engine.formatBytes(0), '0 B')
+  assert.equal(engine.formatBytes(999), '999 B')
+  assert.equal(engine.formatBytes(1024), '1.0 KB')
+  assert.equal(engine.formatBytes(30 * 1024 * 1024), '30.0 MB')
+  assert.match(engine.formatBytes(5 * 1024 ** 3), /GB$/)
+
+  // 空间探测可能因环境差异返回 null，但绝不能抛异常
+  const free = engine.freeBytes()
+  assert.ok(free === null || typeof free === 'number')
+  if (typeof free === 'number') assert.ok(free > 0)
 })

@@ -61,7 +61,14 @@
             </ElDropdownMenu>
           </template>
         </ElDropdown>
-        <ElButton :loading="acting" @click="act('restart')">重启</ElButton>
+        <!--
+          重启需要已有容器：未创建时点击只会拿到 Docker 的
+          「No such container」错误。与「停止」「打开」保持一致地禁用，
+          避免用户点一个注定失败的按钮。
+        -->
+        <ElButton :loading="acting" :disabled="!status?.exists" @click="act('restart')"
+          >重启</ElButton
+        >
         <ElButton :loading="acting" @click="act('update')">更新</ElButton>
         <span class="alist__open-hint">{{ openHint }}</span>
       </div>
@@ -123,9 +130,7 @@
    */
   const openEntries = computed(() => {
     if (!status.value?.running) return []
-    const list = [
-      { key: 'gateway', label: '网页面板（网关）', url: `${BASE_PREFIX}/alist/` },
-    ]
+    const list = [{ key: 'gateway', label: '网页面板（网关）', url: `${BASE_PREFIX}/alist/` }]
     const direct = addresses.value?.dockerAddress ?? ''
     if (direct !== '') {
       list.push({ key: 'web', label: `网页面板（直连 ${direct}）`, url: direct })
@@ -287,36 +292,6 @@
     run: load,
     defaultInterval: 10_000
   })
-  const stateInterval = stateAuto.interval
-  const stateOptions = stateAuto.options
-  const stateManualLoading = stateAuto.manualLoading
-  const refreshState = stateAuto.refresh
-
-  /**
-   * 小雅面板地址。
-   *
-   * 优先用 `docker_address.txt`：那是小雅生成分享链接时用的对外地址，
-   * 用户在设置里选定过，最符合他的实际网络。缺失时退回到
-   * 「当前访问本应用所用的主机名 + 5678」——本应用和小雅同机，
-   * 这个推导在绝大多数场景下是对的。
-   */
-  const panelUrl = computed(() => {
-    const saved = addresses.value?.dockerAddress ?? ''
-    if (saved !== '') return saved.replace(/\/+$/, '')
-    if (typeof window !== 'undefined') {
-      const { protocol, hostname } = window.location
-      return `${protocol}//${hostname}:5678`
-    }
-    return ''
-  })
-
-  /** 新标签页打开小雅面板。 */
-  function openPanel() {
-    const url = panelUrl.value
-    if (url === '') return
-    window.open(url, '_blank', 'noopener,noreferrer')
-  }
-
   onMounted(async () => {
     await stateAuto.start()
     // 地址用于拼面板链接；失败不影响其它功能，因此不阻断
