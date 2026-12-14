@@ -38,3 +38,6 @@ appcenter-cli install-local
 ```bash
 appcenter-cli install-fpk <appname>.fpk
 ```
+
+真机验收（含界面交互、二次确认、装完后的渲染验证）见
+[通过 MCP 安装 FPK 到真机](/development/fpk-install-via-mcp)。

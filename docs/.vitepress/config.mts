@@ -273,6 +273,7 @@ const developmentSidebar = [
       { text: '1Panel 转换规约', link: '/development/1panel-conversion' },
       { text: '1Panel 应用转换清单', link: '/development/1panel-conversion-inventory' },
       { text: '转换踩坑与经验教训', link: '/development/1panel-conversion-lessons' },
+      { text: '通过 MCP 安装 FPK 到真机', link: '/development/fpk-install-via-mcp' },
       { text: '贡献指南', link: '/contributing' }
     ]
   },
