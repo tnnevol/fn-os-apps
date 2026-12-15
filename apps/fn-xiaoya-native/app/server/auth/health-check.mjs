@@ -101,6 +101,23 @@ async function checkRefreshToken() {
 }
 
 /**
+ * 把「容器视角」的地址换成「宿主视角」的等价地址。
+ *
+ * `open_tv_token_url.txt` 是给小雅容器读的，里面写的是 compose 服务名
+ * （`aliyuntvtoken`）——容器能解析，宿主不能。面板的健康检查跑在宿主上，
+ * 直接把服务名拿去请求会得到「无法连接」，让人误以为连接器坏了。
+ *
+ * 连接器端口绑定在宿主回环 127.0.0.1:34278，因此这里只替换主机名。
+ *
+ * @param {string} url 配置里的换取地址
+ * @returns {string} 宿主可直接请求的地址
+ */
+export function hostProbeUrl(url) {
+  if (typeof url !== 'string' || url === '') return ''
+  return url.replace(/^https?:\/\/aliyuntvtoken(?=[:/]|$)/, 'http://127.0.0.1')
+}
+
+/**
  * 阿里云盘 Open Token。
  *
  * 经 `opentoken_url.txt` 指定的服务换取。与 Refresh Token 不同，
@@ -120,7 +137,7 @@ async function checkOpenToken() {
    * 小雅容器自己也是先看 open_tv_token_url.txt；面板用错地址会得出
    * 与容器不同的结论（面板说有效、容器刷新失败），所以这里必须对齐。
    */
-  const tvEndpoint = secret('tvTokenUrl')
+  const tvEndpoint = hostProbeUrl(secret('tvTokenUrl'))
   const endpoint = tvEndpoint || secret('opentokenUrl') || 'http://auth.xiaoya.pro/api/ali_open/refresh'
   try {
     const response = await fetch(endpoint, {

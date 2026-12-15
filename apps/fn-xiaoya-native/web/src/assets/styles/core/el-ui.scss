@@ -32,6 +32,21 @@
   line-height: var(--el-component-custom-height) !important;
 }
 
+/*
+ * 开关（ElSwitch）所在行的标签不接收点击。
+ *
+ * Element Plus 会按该行第一个输入框自动给 label 加 for：开关本身就是
+ * input[type=checkbox]，于是点「强制登录」这类标签文字会把开关翻面，
+ * 触发 change → 保存并重启容器。用户只是看一眼标签，配置就被改了。
+ *
+ * 用 :has 一次性覆盖所有含开关的表单项，新增页面不必逐个加类名；
+ * 标签仍然可读，只是不再承担「点一下切换」的交互。
+ */
+.el-form-item:has(.el-switch) .el-form-item__label {
+  pointer-events: none;
+  cursor: default;
+}
+
 // 日期选择器
 .el-date-range-picker {
   --el-datepicker-inrange-bg-color: var(--art-gray-200) !important;

@@ -263,6 +263,24 @@ export function writeConfig(patch) {
     writeAtomic(field.file, value, field.kind === SECRET ? 0o600 : 0o644)
     updated.push(key)
   }
+
+  /*
+   * 115 Cookie 变了，已开启的「阿里转存 115」要把新 Cookie 同步进去。
+   *
+   * 那个文件里冗余存了一份 Cookie；不跟着改，用户改完 Cookie 仍会用旧
+   * 凭据转存，表现成「换了账号但转存还是失败」。
+   */
+  const cookieTouched = updated.includes('cookie115') || cleared.includes('cookie115')
+  if (cookieTouched && existsSync(join(configDir, 'ali2115.txt'))) {
+    try {
+      writeAli2115(readFile('115_cookie.txt').trim() !== '')
+    }
+    catch {
+      // Cookie 被清空时把开关一并关掉，避免留下指向空凭据的配置
+      rmSync(join(configDir, 'ali2115.txt'), { force: true })
+    }
+  }
+
   return { updated, cleared }
 }
 
@@ -290,6 +308,14 @@ export function writeSwitches(switches) {
   for (const [key, enabled] of Object.entries(switches)) {
     const flag = flagByKey.get(key)
     if (flag === undefined) throw badRequest(`未知开关：${key}`, '请刷新页面后重试')
+
+    // 「阿里转存 115」不是纯标记文件：小雅要读里面的 cookie 才生效
+    if (key === 'ali2115') {
+      writeAli2115(enabled)
+      changed.push(key)
+      continue
+    }
+
     const path = join(configDir, flag.file)
     if (enabled) {
       writeAtomic(flag.file, '', 0o644)
@@ -300,6 +326,39 @@ export function writeSwitches(switches) {
     changed.push(key)
   }
   return { changed }
+}
+
+/**
+ * 写入/删除 `ali2115.txt`（阿里云盘转存到 115 播放）。
+ *
+ * 上游写法是：
+ *   cookie="<115 Cookie>"
+ *   purge_pan115_temp=true
+ *   dir_id=auto
+ *
+ * 之前这里只 `touch` 了一个空文件，开关看着打开了、小雅读不到 cookie，
+ * 功能自然无效。所以开启时必须把 115 Cookie 一并落进去，没有 Cookie
+ * 就拒绝开启并指路，而不是给用户一个假成功。
+ *
+ * @param {boolean} enabled 是否开启
+ */
+export function writeAli2115(enabled) {
+  const path = join(configDir, 'ali2115.txt')
+  if (!enabled) {
+    rmSync(path, { force: true })
+    return
+  }
+
+  const cookie = readFile('115_cookie.txt').trim()
+  if (cookie === '') {
+    throw badRequest(
+      '尚未配置 115 Cookie，无法开启阿里转存 115',
+      '请先在「网盘授权」填写 115 Cookie，再回来开启',
+    )
+  }
+  // 转存后自动删除临时文件，与脚本默认值一致；目录交给小雅自动创建
+  const content = `cookie="${cookie}"\npurge_pan115_temp=true\ndir_id=auto\n`
+  writeAtomic('ali2115.txt', content, 0o600)
 }
 
 /** 判断是否已完成最小可用配置（至少一个阿里云盘 Token）。 */

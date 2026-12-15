@@ -758,3 +758,77 @@ test('网关反代：预加载列表与 data-src 不重复加前缀', async () =
     '<script data-src="/assets/l.js"></script>',
   )
 })
+
+test('阿里转存 115：开启时写入真实内容，缺 Cookie 明确拒绝', () => {
+  const { writeSwitches, readSecret } = store
+  const file = join(paths.configDir, 'ali2115.txt')
+
+  // 没有 115 Cookie 时不能给假成功
+  rmSync(file, { force: true })
+  store.writeConfig({ cookie115: '' })
+  assert.throws(
+    () => writeSwitches({ ali2115: true }),
+    (error) => {
+      assert.equal(error.status, 400)
+      assert.match(error.message, /115 Cookie/)
+      return true
+    },
+  )
+  assert.equal(existsSync(file), false)
+
+  // 有 Cookie 时写入上游要求的 cookie / purge / dir_id 三行
+  store.writeConfig({ cookie115: 'UID=abc; CID=def; SEID=ghi' })
+  writeSwitches({ ali2115: true })
+  const content = readFileSync(file, 'utf8')
+  assert.match(content, /cookie="UID=abc; CID=def; SEID=ghi"/)
+  assert.match(content, /purge_pan115_temp=true/)
+  assert.match(content, /dir_id=auto/)
+
+  // 关闭即删除文件
+  writeSwitches({ ali2115: false })
+  assert.equal(existsSync(file), false)
+
+  // Cookie 变更会同步到已开启的 ali2115.txt
+  writeSwitches({ ali2115: true })
+  store.writeConfig({ cookie115: 'UID=new; CID=def; SEID=ghi' })
+  assert.match(readFileSync(file, 'utf8'), /cookie="UID=new; CID=def; SEID=ghi"/)
+
+  writeSwitches({ ali2115: false })
+  store.writeConfig({ cookie115: '' })
+})
+
+test('compose：默认同时创建小雅与 TV Token 连接器，并写换取地址', async () => {
+  const manager = await import('../app/server/docker/manager.mjs')
+
+  manager.writeCompose('xiaoyaliu/alist:latest')
+  const yaml = readFileSync(join(paths.composeDir, 'docker-compose.yaml'), 'utf8')
+  assert.match(yaml, /container_name: fn-xiaoya-alist/)
+  assert.match(yaml, /ddsderek\/xiaoya-glue:aliyuntvtoken_connector/)
+  assert.match(yaml, /container_name: fn-xiaoya-aliyuntvtoken/)
+  assert.match(yaml, /127\.0\.0\.1:34278:34278/)
+
+  // 换取地址按网络模式选择：bridge 用服务名，hostmode 用宿主回环
+  const tvFile = join(paths.configDir, 'open_tv_token_url.txt')
+  rmSync(tvFile, { force: true })
+  manager.writeCompose('xiaoyaliu/alist:latest')
+  assert.match(readFileSync(tvFile, 'utf8'), /http:\/\/aliyuntvtoken:34278\/oauth\/alipan\/token/)
+
+  rmSync(tvFile, { force: true })
+  manager.writeCompose('xiaoyaliu/alist:hostmode')
+  assert.match(readFileSync(tvFile, 'utf8'), /http:\/\/127\.0\.0\.1:34278\/oauth\/alipan\/token/)
+
+  // 用户已配置时不覆盖
+  writeFileSync(tvFile, 'https://custom.example.com/token\n')
+  manager.writeCompose('xiaoyaliu/alist:latest')
+  assert.match(readFileSync(tvFile, 'utf8'), /custom\.example\.com/)
+})
+
+test('健康检查：容器内地址映射为宿主可探测地址', async () => {
+  const { hostProbeUrl } = await import('../app/server/auth/health-check.mjs')
+  assert.equal(
+    hostProbeUrl('http://aliyuntvtoken:34278/oauth/alipan/token'),
+    'http://127.0.0.1:34278/oauth/alipan/token',
+  )
+  assert.equal(hostProbeUrl('http://auth.xiaoya.pro/api/ali_open/refresh'), 'http://auth.xiaoya.pro/api/ali_open/refresh')
+  assert.equal(hostProbeUrl(''), '')
+})

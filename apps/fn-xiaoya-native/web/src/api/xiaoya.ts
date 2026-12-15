@@ -131,11 +131,17 @@ export function fetchConfig() {
   return request.get<ApiEnvelope<ConfigState>>({ url: '/api/config' })
 }
 
+export interface ConfigSaveResult {
+  results: Array<{ updated?: string[]; cleared?: string[]; changed?: string[] }>
+  /** 需要重启容器才生效的配置项，后端会就地重启并回报结果 */
+  restart?: { needed: boolean; restarted: boolean; message: string }
+}
+
 export function saveConfig(payload: {
   values?: Record<string, string>
   switches?: Record<string, boolean>
 }) {
-  return request.put<ApiEnvelope<unknown>>({ url: '/api/config', data: payload })
+  return request.put<ApiEnvelope<ConfigSaveResult>>({ url: '/api/config', data: payload })
 }
 
 /* ── 小雅容器 ─────────────────────────────────────────── */

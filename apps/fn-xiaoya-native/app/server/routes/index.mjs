@@ -284,6 +284,37 @@ export function registerRoutes(router) {
 
   /* ── 配置 ─────────────────────────────────────────── */
 
+  /**
+   * 需要重启才生效的配置项。
+   *
+   * 判定放在后端：前端只管保存，忘了传「请重启」也不会漏。
+   * 只有容器存在时才尝试，未创建时直接说明「启动后生效」。
+   *
+   * @param {object|undefined} values 本次写入的字段
+   * @param {object|undefined} switches 本次写入的开关
+   * @returns {Promise<{needed: boolean, restarted: boolean, message: string}>} 重启结果
+   */
+  async function restartIfNeeded(values, switches) {
+    const RESTART_KEYS = ['guestPassword', 'recyclePassword']
+    const RESTART_SWITCHES = ['forceLogin', 'noSign', 'ali2115']
+    const needsValue = values !== undefined && RESTART_KEYS.some(key => values[key] !== undefined)
+    const needsSwitch = switches !== undefined && RESTART_SWITCHES.some(key => switches[key] !== undefined)
+    if (!needsValue && !needsSwitch) return { needed: false, restarted: false, message: '' }
+
+    const status = await alistStatus()
+    if (!status.exists) {
+      return { needed: true, restarted: false, message: '已保存；小雅服务启动后生效' }
+    }
+    try {
+      await alistAction('restart')
+      return { needed: true, restarted: true, message: '已保存并重启小雅服务' }
+    }
+    catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      return { needed: true, restarted: false, message: `已保存，但重启失败：${reason}` }
+    }
+  }
+
   router.get('/api/config', async () => ok(readConfig()))
 
   router.put('/api/config', async ({ user, body }) => {
@@ -320,7 +351,17 @@ export function registerRoutes(router) {
       if (typeof switches !== 'object' || switches === null) throw badRequest('switches 必须是对象', '请刷新页面后重试')
       result.push(writeSwitches(switches))
     }
-    return ok({ results: result })
+
+    /*
+     * 这几项只在容器启动时读一次，改完不重启等于没改：
+     * 强制登录（guestlogin/guestpass）、回收站密码、链接签名（nosign）、
+     * 阿里转存 115（ali2115）。保存成功就地重启，避免用户以为「点了没反应」。
+     *
+     * 重启失败不阻断保存：配置已经落盘，下次启动同样生效；把失败原因
+     * 一并返回，前端可以如实告知。
+     */
+    const restart = await restartIfNeeded(values, switches)
+    return ok({ results: result, restart })
   })
 
   /* ── 小雅容器 ─────────────────────────────────────── */

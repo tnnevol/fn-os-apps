@@ -35,11 +35,17 @@
     switches.ali2115 = res.data.data.switches.ali2115 ?? false
   }
 
-  /** 开关即时生效：开关状态本身就是文件存在与否，保存即改变行为。 */
+  /**
+   * 开关即时生效。
+   *
+   * 这几项由容器在启动时读取，后端保存后会就地重启小雅服务并回报结果，
+   * 这里如实展示（「已保存并重启」/「启动后生效」/「重启失败」），
+   * 避免用户以为点了没反应又去手动重启一次。
+   */
   async function saveSwitch(key: 'forceLogin' | 'noSign' | 'ali2115') {
     try {
-      await saveConfig({ switches: { [key]: switches[key] } })
-      ElMessage.success('已保存')
+      const res = await saveConfig({ switches: { [key]: switches[key] } })
+      ElMessage.success(res.data.restart?.message || '已保存')
     } catch {
       // 保存失败时回滚界面状态，避免显示成功但实际未生效
       switches[key] = !switches[key]
@@ -53,8 +59,8 @@
     }
     saving.value = true
     try {
-      await saveConfig({ values: { guestPassword: password.value } })
-      ElMessage.success('访问密码已保存')
+      const res = await saveConfig({ values: { guestPassword: password.value } })
+      ElMessage.success(res.data.restart?.message || '访问密码已保存')
       password.value = ''
       await load()
     } finally {
@@ -69,8 +75,8 @@
     }
     savingRecycle.value = true
     try {
-      await saveConfig({ values: { recyclePassword: recyclePassword.value } })
-      ElMessage.success('回收站密码已保存')
+      const res = await saveConfig({ values: { recyclePassword: recyclePassword.value } })
+      ElMessage.success(res.data.restart?.message || '回收站密码已保存')
       recyclePassword.value = ''
       await load()
     } finally {
@@ -142,7 +148,9 @@
         </ElFormItem>
         <ElFormItem label="阿里转存 115">
           <ElSwitch v-model="switches.ali2115" @change="saveSwitch('ali2115')" />
-          <span class="access__hint">需先在网盘授权页配好转存目录 ID。</span>
+          <span class="access__hint">
+            需先在「网盘授权」配好 115 Cookie；开启后会写入 ali2115.txt 并重启小雅服务。
+          </span>
         </ElFormItem>
       </ElForm>
     </GlassPanel>

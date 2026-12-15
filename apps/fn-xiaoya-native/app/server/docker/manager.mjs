@@ -16,6 +16,22 @@ import { ensureDockerAddress } from '../config/sign.mjs'
 import { checkPorts, localAddress } from '../system/net.mjs'
 import { AppError, badRequest, conflict, serverError } from '../http/respond.mjs'
 
+/** TV Token 连接器：镜像、容器名与容器内访问地址。 */
+const TV_TOKEN_IMAGE = 'ddsderek/xiaoya-glue:aliyuntvtoken_connector'
+export const TV_TOKEN_CONTAINER = 'fn-xiaoya-aliyuntvtoken'
+
+/**
+ * 小雅容器内应有的 Open Token 换取地址。
+ *
+ * 用 compose 服务名：两个容器在同一个项目网络里，`aliyuntvtoken` 由
+ * Docker 内置 DNS 解析，不依赖 docker0 地址（172.17.0.1 在不同安装方式
+ * 下未必是宿主），也不用给容器加 host-gateway。
+ *
+ * 宿主侧的健康检查不能解析这个名字，读日志时用 hostProbeUrl 换成
+ * 127.0.0.1:34278（连接器把端口绑定到回环）。见 auth/health-check.mjs。
+ */
+export const TV_TOKEN_URL = 'http://aliyuntvtoken:34278/oauth/alipan/token'
+
 /** 允许的容器动作：路由只能从这里选，不接受任意命令。 */
 export const ALIST_ACTIONS = new Set(['start', 'stop', 'restart', 'update'])
 
@@ -84,8 +100,21 @@ function normalizeDockerSpawnError(error) {
  */
 function composeYaml({ image, ports }) {
   const portLines = ports.map(p => `      - "${p}"`).join('\n')
+  /*
+   * 两个服务：
+   * - alist：小雅本体；
+   * - aliyuntvtoken：阿里云盘 TV Token 授权连接器（上游脚本 5-5）。
+   *
+   * 连接器是为了在公共换取服务（auth.xiaoya.pro）不可用时，让容器从本地
+   * 换 Open Token。上游是单独 docker run，这里放进同一个 compose：同一
+   * 网络内小雅用服务名访问它，且随应用一起启停，不会出现「小雅活着、
+   * 连接器忘了起」的半残状态。
+   *
+   * 它不需要对外暴露端口：只有小雅容器要访问。宿主侧的健康检查走
+   * 127.0.0.1:34278，因此仍映射到宿主，但只绑定回环地址。
+   */
   return `# 由 fn-xiaoya-native 自动生成，请勿手工编辑（应用每次启动会覆盖）。
-# 生成来源：apps/fn-xiaoya-native/app/server/docker/compose.mjs
+# 生成来源：apps/fn-xiaoya-native/app/server/docker/manager.mjs
 services:
   alist:
     image: ${image}
@@ -101,6 +130,16 @@ ${portLines}
       # 镜像内没带 tzdata，所以必须把宿主机的 zoneinfo 挂进去。
       - "/etc/localtime:/etc/localtime:ro"
       - "/usr/share/zoneinfo:/usr/share/zoneinfo:ro"
+    environment:
+      TZ: Asia/Shanghai
+
+  aliyuntvtoken:
+    image: ${TV_TOKEN_IMAGE}
+    container_name: ${TV_TOKEN_CONTAINER}
+    restart: unless-stopped
+    ports:
+      # 只绑定回环：宿主健康检查用，不对局域网暴露
+      - "127.0.0.1:34278:34278"
     environment:
       TZ: Asia/Shanghai
 `
@@ -119,7 +158,13 @@ const EMBY_PORTS = ['2345:2345', '2346:2346', '2347:2347']
 
 /** 当前应映射哪个宿主端口，用于启动前的冲突检查。 */
 export function alistHostPorts(includeEmby) {
-  return includeEmby ? [5678, 2345, 2346, 2347] : [5678]
+  /*
+   * 34278 是 TV Token 连接器的宿主端口（只绑回环）。
+   * 一起检查：被占用的后果是整个 compose 起不来，而报错信息只会是
+   * docker 的端口冲突，用户很难联想到是一个旧的连接器没停。
+   */
+  const ports = includeEmby ? [5678, 2345, 2346, 2347] : [5678]
+  return [...ports, 34278]
 }
 
 /** 读取「是否暴露 Emby 端口」开关。 */
@@ -146,7 +191,44 @@ export function writeCompose(image = 'xiaoyaliu/alist:latest') {
   const includeEmby = readEmbyPortsSwitch()
   const ports = includeEmby ? [BASE_PORT, ...EMBY_PORTS] : [BASE_PORT]
   writeFileSync(path, composeYaml({ image: safeImage, ports }), { mode: 0o644 })
+  ensureTvTokenUrl(safeImage)
   return { path, image: safeImage }
+}
+
+/**
+ * 确保 `open_tv_token_url.txt` 指向随应用一起启动的连接器。
+ *
+ * 只在文件不存在时写：用户可能自己填了外部换取服务（面板里的
+ * 「TV Token 换取地址」），那是他的显式选择，不能覆盖。
+ *
+ * 上游脚本 5-5 安装连接器后也是写这个文件，语义一致。
+ */
+function ensureTvTokenUrl(image) {
+  const path = join(configDir, 'open_tv_token_url.txt')
+  if (existsSync(path)) return
+  try {
+    writeFileSync(path, `${tvTokenUrlFor(image)}\n`, { mode: 0o644 })
+  }
+  catch {
+    // 写不进去不影响容器启动：容器会退回公共换取服务
+  }
+}
+
+/**
+ * 按小雅的网络模式选择连接器地址。
+ *
+ * - bridge（默认）：同 compose 网络，用服务名；
+ * - hostmode：容器直接用宿主网络，服务名解析不了，但 127.0.0.1:34278
+ *   就是宿主回环上的连接器，可达。
+ *
+ * @param {string} image 小雅镜像
+ * @returns {string} 容器内可访问的换取地址
+ */
+export function tvTokenUrlFor(image) {
+  const hostMode = image === 'xiaoyaliu/alist:hostmode'
+  return hostMode
+    ? 'http://127.0.0.1:34278/oauth/alipan/token'
+    : TV_TOKEN_URL
 }
 
 /** 执行 compose 子命令（固定 `--project-directory` 与项目名）。 */
@@ -216,7 +298,7 @@ function explainDockerFailure(raw, action) {
   if (/port is already allocated|address already in use/i.test(text)) {
     return {
       message: '端口被占用',
-      suggestion: '小雅需要 5678 端口（启用 Emby 支持时还需要 2345-2347）；请先释放占用这些端口的程序再启动',
+      suggestion: '小雅需要 5678（启用 Emby 时还需 2345-2347）、TV Token 连接器需要 34278；请先释放占用这些端口的程序再启动',
     }
   }
   if (/no space left on device/i.test(text)) {
