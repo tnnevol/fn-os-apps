@@ -11,6 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot } from '../paths.mjs'
 import { readConfig } from '../config/store.mjs'
+import { sortLogLines } from '../logs/app-log.mjs'
 import { ensureDockerAddress } from '../config/sign.mjs'
 import { checkPorts, localAddress } from '../system/net.mjs'
 import { AppError, badRequest, conflict, serverError } from '../http/respond.mjs'
@@ -388,7 +389,12 @@ export async function alistLogs(tail = 200) {
     // 日志读不到属于「暂时没有内容」而不是请求失败，返回一段说明更合适。
     return { logs: '', unavailable: explained.message, reason: explained.suggestion }
   }
-  return { logs: stripAnsi(`${result.stdout}${result.stderr}`) }
+  /*
+   * `docker logs` 给的是流顺序，容器里入口脚本/nginx/小雅本体各写各的
+   * 时间前缀，合并后会出现「新的在上面、旧的留在下面」。这里按时间
+   * 重排，避免用户看日志时看到时间倒流。
+   */
+  return { logs: sortLogLines(stripAnsi(`${result.stdout}${result.stderr}`)) }
 }
 
 /**

@@ -658,3 +658,34 @@ test('子目录：支持多级相对路径，拒绝穿越', async () => {
     assert.throws(() => normalizeSubdir(bad), (error) => error.status === 400, bad)
   }
 })
+
+test('日志排序：按时间升序，续行跟随上一条', async () => {
+  const { sortLogLines } = await import('../app/server/logs/app-log.mjs')
+
+  const raw = [
+    '12-15-2026 16:14:16 已成功缓存了 1 个文件',
+    'INFO[2026-12-15 14:15:22] success load storage: [/b], driver: [115 Share]',
+    '  File "x.py", line 3',
+    'INFO[2026-12-15 14:15:21] success load storage: [/a], driver: [115 Share]',
+    '12-15-2026 16:14:07 新增转存记录',
+  ].join('\n')
+
+  const lines = sortLogLines(raw).split('\n')
+  assert.deepEqual(lines, [
+    'INFO[2026-12-15 14:15:21] success load storage: [/a], driver: [115 Share]',
+    'INFO[2026-12-15 14:15:22] success load storage: [/b], driver: [115 Share]',
+    '  File "x.py", line 3',
+    '12-15-2026 16:14:07 新增转存记录',
+    '12-15-2026 16:14:16 已成功缓存了 1 个文件',
+  ])
+})
+
+test('应用日志：无文件时给出可读原因，不抛错', async () => {
+  const { readAppLog } = await import('../app/server/logs/app-log.mjs')
+  const result = readAppLog(10)
+  // 测试环境的数据目录里通常没有 server.log
+  assert.equal(typeof result.available, 'boolean')
+  if (!result.available) {
+    assert.match(result.reason ?? '', /尚未生成应用日志|读取应用日志失败/)
+  }
+})

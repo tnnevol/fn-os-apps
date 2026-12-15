@@ -1,0 +1,174 @@
+/**
+ * 日志读取与排序。
+ *
+ * 两件事：
+ *
+ * 1）按时间排序。`docker logs` 给的是**流顺序**，不是时间顺序：容器里
+ *    入口脚本、nginx、小雅本体、helper 各自写自己的 time 前缀，合并到
+ *    同一个 stdout 之后，会出现「新的一条跑到了上面、旧的一条留在下面」。
+ *    用户在长日志里找线索时看到时间倒流，会怀疑日志本身不可信。
+ *
+ * 2）读取应用自己的日志（server.log）。生命周期脚本直接用
+ *    `>> "${TRIM_PKGVAR}/server.log"` 追加，格式是
+ *    `YYYY-MM-DD HH:mm:ss - 消息`，比容器日志简单，不需要排序。
+ */
+import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { pkgVar } from '../paths.mjs'
+
+/** 应用日志文件名（与 cmd/main 的 LOG_FILE 保持一致）。 */
+const APP_LOG_NAME = 'server.log'
+
+/** 尾部读取上限：日志可能很大，只读最后一段即可覆盖排查现场。 */
+const MAX_TAIL_BYTES = 512 * 1024
+
+/**
+ * 日志行的时间戳格式。
+ *
+ * 目前见过的两种（都来自小雅容器）：
+ * - `12-15-2026 16:14:07`  小雅 helper / 转存脚本
+ * - `INFO[2026-12-15 14:15:22]`  alist 本体（logrus）
+ *
+ * 只解析到秒；没有时间前缀的行（Python traceback、aria2 进度、分隔线）
+ * 视为「上一条日志的续行」，跟随上一条一起排序，避免把多行栈拆散。
+ */
+const TIMESTAMP_PATTERNS = [
+  // 12-15-2026 16:14:07
+  { re: /^(\d{1,2})-(\d{1,2})-(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})/, order: 'mdy' },
+  // INFO[2026-12-15 14:15:22] / WARN[...] / ERROR[...]
+  { re: /^(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\[(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})\]/, order: 'ymd' },
+  // 2026-12-15 14:15:22（裸时间前缀）
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})/, order: 'ymd' },
+]
+
+/**
+ * 解析一行日志的时间戳。
+ *
+ * @param {string} line 原始行
+ * @returns {number|null} 毫秒时间戳（本地时区解释）；无法解析返回 null
+ */
+export function parseLogTime(line) {
+  for (const { re, order } of TIMESTAMP_PATTERNS) {
+    const match = re.exec(line)
+    if (match === null) continue
+    const [a, b, c] = [Number(match[1]), Number(match[2]), Number(match[3])]
+    const [hour, minute, second] = [Number(match[4]), Number(match[5]), Number(match[6])]
+    const [year, month, day] = order === 'mdy' ? [c, a, b] : [a, b, c]
+    const time = new Date(year, month - 1, day, hour, minute, second).getTime()
+    return Number.isNaN(time) ? null : time
+  }
+  return null
+}
+
+/**
+ * 把日志文本按时间升序重排。
+ *
+ * 规则：
+ * - 带时间戳的行是「一条日志」，其后的无时间戳行并入同一条（续行）；
+ * - 同秒日志保持原有相对顺序（sort 稳定 + 用序号兜底）；
+ * - 开头就出现的无时间戳行单独成组，排在最前（它们本来就没有时间归属）。
+ *
+ * @param {string} text 原始日志
+ * @returns {string} 按时间升序的日志
+ */
+export function sortLogLines(text) {
+  if (typeof text !== 'string' || text.trim() === '') return text
+
+  const lines = text.split('\n')
+  /** @type {Array<{at: number|null, seq: number, lines: string[]}>} */
+  const entries = []
+  let current = null
+
+  for (const line of lines) {
+    const at = parseLogTime(line)
+    if (at !== null || current === null) {
+      current = { at, seq: entries.length, lines: [line] }
+      entries.push(current)
+      continue
+    }
+    current.lines.push(line)
+  }
+
+  // 稳定排序：时间相同按出现顺序，避免同一秒内多条日志被重新打乱
+  const sorted = [...entries].sort((left, right) => {
+    if (left.at === null && right.at === null) return left.seq - right.seq
+    if (left.at === null) return -1
+    if (right.at === null) return 1
+    if (left.at !== right.at) return left.at - right.at
+    return left.seq - right.seq
+  })
+
+  return sorted.flatMap(entry => entry.lines).join('\n')
+}
+
+/** 应用日志路径。 */
+export function appLogPath() {
+  return join(pkgVar, APP_LOG_NAME)
+}
+
+/**
+ * 读取应用日志尾部。
+ *
+ * 只读文件最后一段（默认 512 KB），避免日志涨到几十兆时把整个文件
+ * 读进内存。按行边界截断，防止读到半行。
+ *
+ * @param {number} tail 期望的行数
+ * @returns {{ logs: string, path: string, available: boolean, reason?: string, size: number }} 日志内容
+ */
+export function readAppLog(tail = 500) {
+  const count = Number.isInteger(tail) ? Math.min(Math.max(tail, 1), 5000) : 500
+  const path = appLogPath()
+
+  if (!existsSync(path)) {
+    return {
+      logs: '',
+      path,
+      available: false,
+      reason: '尚未生成应用日志：应用还未通过飞牛生命周期脚本启动过',
+      size: 0,
+    }
+  }
+
+  let size = 0
+  try {
+    size = statSync(path).size
+  }
+  catch {
+    size = 0
+  }
+
+  const start = Math.max(0, size - MAX_TAIL_BYTES)
+  const length = Math.max(0, size - start)
+  const buffer = Buffer.alloc(length)
+  let fd = null
+  try {
+    fd = openSync(path, 'r')
+    readSync(fd, buffer, 0, length, start)
+  }
+  catch (error) {
+    return {
+      logs: '',
+      path,
+      available: false,
+      reason: `读取应用日志失败：${error instanceof Error ? error.message : String(error)}`,
+      size,
+    }
+  }
+  finally {
+    if (fd !== null) closeSync(fd)
+  }
+
+  let text = buffer.toString('utf8')
+  // 截断点可能落在行中间：丢掉第一行残片，除非确实是从文件头读的
+  if (start > 0) {
+    const firstBreak = text.indexOf('\n')
+    text = firstBreak === -1 ? '' : text.slice(firstBreak + 1)
+  }
+
+  const lines = text.split('\n')
+  // 末尾常有空行，先去掉再取尾部
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  const picked = lines.slice(-count)
+
+  return { logs: picked.join('\n'), path, available: true, size }
+}

@@ -22,8 +22,10 @@
  * @author Art Design Pro Team
  */
 import { AxiosError } from 'axios'
+import { h } from 'vue'
 import { ApiStatus } from './status'
 import { $t } from '@/locales'
+import { router } from '@/router'
 
 // 错误响应接口
 export interface ErrorResponse {
@@ -132,7 +134,6 @@ export function handleError(error: AxiosError<ErrorResponse>): never {
   }
 
   const statusCode = error.response?.status
-  const errorMessage = error.response?.data?.message || error.message
   const requestConfig = error.config
 
   // 处理网络错误
@@ -147,12 +148,14 @@ export function handleError(error: AxiosError<ErrorResponse>): never {
   // 而 getErrorMessage 只会按状态码给一句笼统文案（「服务器内部错误」），
   // 会把「尚未配置 Refresh Token」这类可执行信息丢掉。
   // 只有后端没给 message 时才回退到状态码文案。
-  const backendMessage = typeof error.response?.data?.message === 'string'
-    ? error.response.data.message.trim()
-    : ''
-  const message = backendMessage !== ''
-    ? backendMessage
-    : (statusCode ? getErrorMessage(statusCode) : $t('httpMsg.requestFailed'))
+  const backendMessage =
+    typeof error.response?.data?.message === 'string' ? error.response.data.message.trim() : ''
+  const message =
+    backendMessage !== ''
+      ? backendMessage
+      : statusCode
+        ? getErrorMessage(statusCode)
+        : $t('httpMsg.requestFailed')
   throw new HttpError(message, statusCode || ApiStatus.error, {
     data: error.response.data,
     suggestion: error.response?.data?.suggestion,
@@ -169,7 +172,38 @@ export function handleError(error: AxiosError<ErrorResponse>): never {
 export function showError(error: HttpError, showMessage: boolean = true): void {
   if (showMessage) {
     // 后端的错误是「原因 + 处理建议」两段式，只显示原因会让用户不知道下一步做什么
-    ElMessage.error(error.suggestion ? `${error.message}：${error.suggestion}` : error.message)
+    const text = error.suggestion ? `${error.message}：${error.suggestion}` : error.message
+
+    /*
+     * 「可查看应用日志」是句提示，却让用户自己去找日志在哪。
+     *
+     * 后端有十几处错误都会带上这句（docker 失败、容器启动异常等），
+     * 与其让用户翻菜单，不如把这句话变成可点的入口：检出关键词后
+     * 在提示末尾追加一个「打开应用日志」，直接跳到日志页。
+     */
+    if (error.suggestion?.includes('应用日志') === true || text.includes('应用日志')) {
+      ElMessage({
+        type: 'error',
+        duration: 6000,
+        message: h('span', [
+          text,
+          h(
+            'a',
+            {
+              class: 'http-error__log-link',
+              style:
+                'margin-left: 8px; color: var(--el-color-primary); text-decoration: underline; cursor: pointer',
+              onClick: () => {
+                void router.push('/logs')
+              }
+            },
+            '打开应用日志'
+          )
+        ])
+      })
+    } else {
+      ElMessage.error(text)
+    }
   }
   // 记录错误日志
   console.error('[HTTP Error]', error.toLogData())

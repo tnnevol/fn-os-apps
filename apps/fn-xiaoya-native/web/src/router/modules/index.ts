@@ -2,6 +2,7 @@ import { AppRouteRecord } from '@/types/router'
 import { dashboardRoutes } from './dashboard'
 import { accountRoutes } from './account'
 import { metadataRoutes } from './metadata'
+import { logsRoutes } from './logs'
 import { serviceRoutes } from './service'
 import { settingsRoutes } from './settings'
 
@@ -16,5 +17,6 @@ export const routeModules: AppRouteRecord[] = [
   accountRoutes,
   metadataRoutes,
   serviceRoutes,
+  logsRoutes,
   settingsRoutes
 ]

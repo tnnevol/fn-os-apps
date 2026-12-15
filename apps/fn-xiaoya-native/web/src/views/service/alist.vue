@@ -89,6 +89,13 @@
         </div>
       </template>
       <pre class="alist__logs">{{ logDisplay }}</pre>
+      <!--
+        「可查看应用日志」是容器日志页里最常出现的一句提示。它是句文字，
+        用户还得自己去菜单里找，所以在下面直接给一个入口。
+      -->
+      <p v-if="showAppLogLink" class="alist__log-link">
+        <ElLink type="primary" :underline="false" @click="goAppLog">打开应用日志</ElLink>
+      </p>
     </GlassPanel>
   </div>
 </template>
@@ -99,6 +106,7 @@
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
   import { useAutoRefresh } from '@/composables/useAutoRefresh'
+  import { router } from '@/router'
   import {
     alistAction,
     fetchAddresses,
@@ -214,6 +222,13 @@
     } finally {
       if (!silent) loading.value = false
     }
+  }
+
+  /** 提示里提到「应用日志」时，给一个能直接跳过去的入口。 */
+  const showAppLogLink = computed(() => /应用日志/.test(logDisplay.value))
+
+  function goAppLog() {
+    void router.push('/logs')
   }
 
   /**
@@ -332,6 +347,10 @@
 
 <style lang="scss" scoped>
   .alist {
+    &__log-link {
+      margin: 8px 0 0;
+    }
+
     // 卡片间统一 20px 间距：由容器控制，不依赖 GlassPanel 的相邻兄弟选择器
     display: flex;
     flex-direction: column;

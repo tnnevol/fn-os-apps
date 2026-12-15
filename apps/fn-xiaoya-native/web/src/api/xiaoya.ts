@@ -267,6 +267,23 @@ export interface MediaEntry {
   mtime: string | null
 }
 
+/**
+ * 应用日志（server.log）。
+ *
+ * 与容器日志分开：这里读的是应用自己的生命周期与后端日志。
+ */
+export function fetchAppLog(tail = 1000) {
+  return request.get<
+    ApiEnvelope<{
+      logs: string
+      path: string
+      available: boolean
+      reason?: string
+      size: number
+    }>
+  >({ url: '/api/system/app-log', params: { tail } })
+}
+
 /** 目录列表结果。 */
 export interface MediaList {
   path: string

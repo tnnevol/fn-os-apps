@@ -49,6 +49,7 @@ import { readSyncConfig, writeSyncConfig } from '../sync/metadata.mjs'
 import { listMirrors, pickFastestMirror, resetMirrorCache } from '../sync/mirror.mjs'
 import { fetchTree } from '../sync/tree.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
+import { readAppLog } from '../logs/app-log.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { startSync, syncSnapshot } from '../sync/task.mjs'
 import {
@@ -160,6 +161,19 @@ export function registerRoutes(router) {
    * 若该目录在旧版以 root 运行时被创建，归属会变成 root，
    * 之后以包用户身份就写不进去了。
    */
+  /**
+   * 应用日志（server.log）。
+   *
+   * 生命周期脚本把启动/停止/失败原因直接追加到这个文件，面板的
+   * 「可查看应用日志获取详细信息」指的就是它。只允许管理员读取：
+   * 日志里会出现宿主机路径与容器输出，属于运维信息而非普通数据。
+   */
+  router.get('/api/system/app-log', async ({ user, query }) => {
+    requireAdmin(user)
+    const tail = Number.parseInt(String(query.tail ?? '500'), 10)
+    return ok(readAppLog(Number.isNaN(tail) ? 500 : tail))
+  })
+
   router.get('/api/system/diag', async () => {
     const { existsSync, statSync, accessSync, constants, readdirSync } = await import('node:fs')
     const { join: pjoin } = await import('node:path')
