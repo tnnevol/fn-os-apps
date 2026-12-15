@@ -137,8 +137,59 @@ async function checkOpenToken() {
    * 小雅容器自己也是先看 open_tv_token_url.txt；面板用错地址会得出
    * 与容器不同的结论（面板说有效、容器刷新失败），所以这里必须对齐。
    */
-  const tvEndpoint = hostProbeUrl(secret('tvTokenUrl'))
-  const endpoint = tvEndpoint || secret('opentokenUrl') || 'http://auth.xiaoya.pro/api/ali_open/refresh'
+  /*
+   * 只有内置连接器地址才按 TV 通道探测。
+   *
+   * 关闭连接器后，应用会把 open_tv_token_url.txt 写成公共换取地址
+   * （保留文件是为了让容器明确走公共链路）。如果拿 host 判断不够，
+   * 会把公共地址也标成「TV 连接器」，结论就对不上了。
+   */
+  const configured = secret('tvTokenUrl')
+  const isTvEndpoint = /aliyuntvtoken|127\.0\.0\.1:34278/.test(configured)
+  const tvEndpoint = isTvEndpoint ? hostProbeUrl(configured) : ''
+  const publicEndpoint = secret('opentokenUrl') || 'http://auth.xiaoya.pro/api/ali_open/refresh'
+
+  if (tvEndpoint !== '') {
+    const viaTv = await refreshOpenToken(tvEndpoint, token)
+    if (viaTv.ok) return { status: OK, message: '有效（TV 连接器）' }
+
+    /*
+     * 内置连接器拒了这个 Token 时，补探公共换取服务。
+     *
+     * 标准 Open Token（auth.xiaoya.pro 换来）与 TV 端 Token 不是同一套，
+     * 连接器可能不认；但容器里仍保留着一次可用的 access_token 或会在
+     * 下次启动才刷新。面板此时若只报「已失效」，用户会以为整个授权坏了。
+     * 所以这里把两边结果都探明：公共服务能用就说明凭据本身有效。
+     */
+    const viaPublic = await refreshOpenToken(publicEndpoint, token)
+    if (viaPublic.ok) {
+      return {
+        status: OK,
+        message: `有效；内置 TV 连接器未接受该 Token（${viaTv.message}），同步/播放回退公共换取服务`,
+      }
+    }
+    return { status: BAD, message: `TV 连接器与公共换取服务均失败：${viaTv.message}` }
+  }
+
+  const result = await refreshOpenToken(publicEndpoint, token)
+  return result.ok
+    ? { status: OK, message: '有效' }
+    : { status: BAD, message: result.message }
+}
+
+/**
+ * 用 Open Token 换取新的 token。
+ *
+ * 两种服务的返回结构不同：
+ * - 公共换取服务返回 `{ refresh_token, access_token }`；
+ * - TV 连接器把 TV 端解密后的 JSON 原样透出，有时只有 `access_token`。
+ * 所以「换到 access_token」也算成功，否则会把可用凭据判成失效。
+ *
+ * @param {string} endpoint 换取地址（宿主视角）
+ * @param {string} token 当前 Open Token
+ * @returns {Promise<{ok: boolean, message: string}>} 换取结果
+ */
+async function refreshOpenToken(endpoint, token) {
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -148,14 +199,29 @@ async function checkOpenToken() {
     })
     const payload = await response.json().catch(() => null)
     const next = payload?.refresh_token
-    if (typeof next === 'string' && next !== '') {
-      return { status: OK, message: '有效' }
+    const access = payload?.access_token
+    if ((typeof next === 'string' && next !== '') || (typeof access === 'string' && access !== '')) {
+      return { ok: true, message: '有效' }
     }
-    return { status: BAD, message: payload?.message ?? '令牌已失效，请重新扫码' }
+    const reason = payload?.message ?? payload?.error ?? `返回内容缺少 token（键：${Object.keys(payload ?? {}).join(',') || '空'}）`
+    return { ok: false, message: String(reason).slice(0, 120) }
   }
   catch (error) {
-    return { status: UNKNOWN, message: `无法连接换取服务：${error instanceof Error ? error.message : String(error)}` }
+    return { ok: false, message: `无法连接换取服务：${error instanceof Error ? error.message : String(error)}` }
   }
+}
+
+/**
+ * 用当前 Open Token 试一次连接器（宿主视角）。
+ *
+ * 供启动前决策使用：连接器能用就写内网地址，不能用就回退公共服务。
+ *
+ * @param {string} endpoint 容器视角的换取地址
+ * @param {string} token 当前 Open Token
+ * @returns {Promise<{ok: boolean, message: string}>} 探测结果
+ */
+export async function probeTvToken(endpoint, token) {
+  return refreshOpenToken(hostProbeUrl(endpoint), token)
 }
 
 /**

@@ -10,7 +10,8 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot } from '../paths.mjs'
-import { readConfig } from '../config/store.mjs'
+import { hostProbeUrl, probeTvToken } from '../auth/health-check.mjs'
+import { readConfig, readSecret } from '../config/store.mjs'
 import { sortLogLines } from '../logs/app-log.mjs'
 import { ensureDockerAddress } from '../config/sign.mjs'
 import { checkPorts, localAddress } from '../system/net.mjs'
@@ -136,6 +137,10 @@ ${portLines}
   aliyuntvtoken:
     image: ${TV_TOKEN_IMAGE}
     container_name: ${TV_TOKEN_CONTAINER}
+    # 默认不启动：标准 Open Token 不被 TV 端接受（真机实测 500 KeyError: 'data'），
+    # 强行默认启用会让小雅的 AliyundriveCron 刷新失败。需要时在设置里一键开启，
+    # 启动参数会带上 --profile tvtoken。
+    profiles: ["tvtoken"]
     restart: unless-stopped
     ports:
       # 只绑定回环：宿主健康检查用，不对局域网暴露
@@ -167,6 +172,16 @@ export function alistHostPorts(includeEmby) {
   return [...ports, 34278]
 }
 
+/** 是否启用内置 TV Token 连接器（默认关闭，见 compose 里的说明）。 */
+function readTvTokenSwitch() {
+  try {
+    return readConfig().switches?.tvTokenConnector === true
+  }
+  catch {
+    return false
+  }
+}
+
 /** 读取「是否暴露 Emby 端口」开关。 */
 function readEmbyPortsSwitch() {
   try {
@@ -194,15 +209,161 @@ export function writeCompose(image = 'xiaoyaliu/alist:latest') {
   return { path, image: safeImage }
 }
 
-/*
- * 内置连接器只负责「创建」，不自动改成默认换取地址。
+/**
+ * 容器起来之后再决定换取地址。
  *
- * 实测把 open_tv_token_url.txt 默认指向连接器后，标准 Open Token
- * （auth.xiaoya.pro 换来的那串）会被连接器判为失效，原本可用的配置
- * 反而坏掉。上游脚本 5-5 也是安装后显式写入该文件、再重启容器。
+ * 连接器容器与小雅同 compose，`up` 之后可能还要几秒才监听端口。
+ * 这里轮询一次就绪，然后用真实 Open Token 试换取：
+ * - 换得到 → 写内网地址；
+ * - 换不到 → 回退公共换取服务，并重启小雅让新地址生效（否则它仍读旧值）。
  *
- * 因此这里只导出地址，由面板提示用户按需填入。
+ * @returns {Promise<{endpoint: string, usedTvToken: boolean, message: string}>} 决策结果
  */
+export async function decideTvTokenAfterStart() {
+  const tvUrl = tvTokenUrlFor(readAlistImage())
+  const current = readFileIfExists(join(configDir, 'open_tv_token_url.txt'))
+
+  // 连接器端口就绪最多等 15 秒：镜像刚拉完时启动需要一点时间
+  for (let i = 0; i < 15; i++) {
+    if (await connectorAlive(tvUrl)) break
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+
+  const decision = await ensureTvTokenEndpoint({ probe: probeTvToken })
+  /*
+   * 地址变了要重启小雅：它只在启动时读取 open_tv_token_url.txt。
+   * 只重启不重建，避免把刚起来的连接器也一起动。
+   */
+  if (decision.endpoint !== current) {
+    try {
+      await runCompose('restart', [alistContainer])
+    }
+    catch {
+      // 重启失败不影响已经写好的配置：下次启动同样生效
+    }
+  }
+  return decision
+}
+
+/** 读小文本文件，缺失返回空串。 */
+function readFileIfExists(path) {
+  try {
+    return existsSync(path) ? readFileSync(path, 'utf8').trim() : ''
+  }
+  catch {
+    return ''
+  }
+}
+
+/**
+ * 应用「启用内置 TV Token 连接器」开关。
+ *
+ * 开启：带 profile 起连接器 → 用真实 Token 试换取 → 成功写内网地址，
+ * 失败回退公共并如实说明（连接器不认标准 Open Token 是常见情况）。
+ * 关闭：删掉连接器容器、地址切回公共，再重启小雅让配置生效。
+ *
+ * @param {boolean} enabled 是否启用
+ * @returns {Promise<{message: string}>} 面向用户的结果说明
+ */
+export async function applyTvTokenConnector(enabled) {
+  if (enabled) {
+    await runCompose('up', ['-d', TV_TOKEN_CONTAINER], { timeoutMs: 600_000 })
+    const decision = await decideTvTokenAfterStart()
+    return { message: decision.message }
+  }
+
+  try {
+    await runCompose('rm', ['-s', '-f', TV_TOKEN_CONTAINER], { timeoutMs: 120_000 })
+  }
+  catch {
+    // 容器本来就不存在时 compose 会报错，不影响后续切回公共地址
+  }
+  writeFileSync(join(configDir, 'open_tv_token_url.txt'),
+    `${readConfig().values?.opentokenUrl || 'http://auth.xiaoya.pro/api/ali_open/refresh'}\n`, { mode: 0o644 })
+  try {
+    await runCompose('restart', [alistContainer], { timeoutMs: 120_000 })
+  }
+  catch {
+    // 重启失败不影响已写好的配置
+  }
+  return { message: '已停用内置连接器，换取地址切回公共换取服务' }
+}
+
+/** 连接器是否已经在监听（任一 HTTP 应答即视为存活）。 */
+async function connectorAlive(containerUrl) {
+  const url = hostProbeUrl(containerUrl)
+  if (url === '') return false
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: '' }),
+      signal: AbortSignal.timeout(2000),
+    })
+    // 400（缺 refresh_token）也是正常应答：说明服务已经起来了
+    return response.status > 0
+  }
+  catch {
+    return false
+  }
+}
+
+/**
+ * 决定 `open_tv_token_url.txt` 该写什么，并落盘。
+ *
+ * 默认用内置连接器（用户要求「内网地址、不手动配置」），但连接器依赖
+ * 外网 `api.extscreen.com`，且标准 Open Token 未必被 TV 端接受。真机
+ * 实测：连接器失败时小雅会记 `failed to refresh token`，等于把可用的
+ * 公开换取链路也搭进去。
+ *
+ * 所以这里在启动前探一次：
+ * - 连接器能换到 token → 写内网地址；
+ * - 换不到 → 回退公共换取服务，并把原因记到返回值里，供面板提示。
+ *
+ * 已存在的自定义地址（不是内网/公共这两个默认值）一律保留。
+ *
+ * @param {object} [options] 便于测试注入
+ * @param {(endpoint: string, token: string) => Promise<{ok: boolean, message: string}>} [options.probe] 探测函数
+ * @returns {Promise<{endpoint: string, usedTvToken: boolean, message: string}>} 决策结果
+ */
+export async function ensureTvTokenEndpoint(options = {}) {
+  const image = readAlistImage()
+  const tvUrl = tvTokenUrlFor(image)
+  const publicUrl = readConfig().values?.opentokenUrl || 'http://auth.xiaoya.pro/api/ali_open/refresh'
+  const path = join(configDir, 'open_tv_token_url.txt')
+  const current = existsSync(path) ? readFileSync(path, 'utf8').trim() : ''
+
+  // 用户自己填过别的地址：尊重他的选择
+  if (current !== '' && current !== tvUrl && current !== publicUrl) {
+    return { endpoint: current, usedTvToken: false, message: '沿用已配置的换取地址' }
+  }
+
+  // 连接器开关关闭：容器侧绝不指向它，避免刷新被 500 打断
+  if (!readTvTokenSwitch()) {
+    writeFileSync(path, `${publicUrl}\n`, { mode: 0o644 })
+    return { endpoint: publicUrl, usedTvToken: false, message: '使用公共换取服务' }
+  }
+
+  const token = readSecret('openToken')
+  if (token === '' || typeof options.probe !== 'function') {
+    // 没配 Open Token 时无法判定，先写内网地址，下次启动再校验
+    writeFileSync(path, `${tvUrl}\n`, { mode: 0o644 })
+    return { endpoint: tvUrl, usedTvToken: true, message: '已使用内置 TV 连接器' }
+  }
+
+  const result = await options.probe(tvUrl, token)
+  if (result.ok) {
+    writeFileSync(path, `${tvUrl}\n`, { mode: 0o644 })
+    return { endpoint: tvUrl, usedTvToken: true, message: '已使用内置 TV 连接器' }
+  }
+
+  writeFileSync(path, `${publicUrl}\n`, { mode: 0o644 })
+  return {
+    endpoint: publicUrl,
+    usedTvToken: false,
+    message: `内置连接器不可用（${result.message}），已回退公共换取服务`,
+  }
+}
 
 /**
  * 按小雅的网络模式选择连接器地址。
@@ -224,7 +385,8 @@ export function tvTokenUrlFor(image) {
 /** 执行 compose 子命令（固定 `--project-directory` 与项目名）。 */
 async function runCompose(subcommand, extraArgs = [], options) {
   writeCompose(readAlistImage())
-  const args = ['compose', '--project-directory', composeDir, '-p', composeProject, subcommand, ...extraArgs]
+  const profileArgs = readTvTokenSwitch() ? ['--profile', 'tvtoken'] : []
+  const args = ['compose', '--project-directory', composeDir, '-p', composeProject, ...profileArgs, subcommand, ...extraArgs]
   const result = await runDocker(args, options)
   if (result.code !== 0) {
     const explained = explainDockerFailure(result.stderr, subcommand)
@@ -434,31 +596,49 @@ export async function alistAction(action) {
        * 长超时，并在失败提示里说明可重试。
        */
       await runCompose('up', ['-d'], { timeoutMs: 600_000 })
+      /*
+       * 先起容器、再决定换取地址：连接器可能还没就绪，需要等它起来后
+       * 用真实 Token 试一次。默认写内网地址；连接器不可用时回退公共
+       * 服务，避免容器刷新失败（真机实测会记 failed to refresh token）。
+       */
+      const endpoint = await decideTvTokenAfterStart()
       return {
         action,
-        message: address.written ? `小雅已启动，对外地址已写入 ${address.address}` : '小雅已启动',
+        message: address.written
+          ? `小雅已启动，对外地址已写入 ${address.address}；${endpoint.message}`
+          : `小雅已启动；${endpoint.message}`,
       }
     }
     case 'stop':
       await runCompose('stop')
       return { action, message: '小雅已停止' }
     case 'restart':
+      await ensureTvTokenEndpoint({ probe: probeTvToken })
       await runCompose('restart')
       return { action, message: '小雅已重启' }
-    case 'update':
+    case 'update': {
       ensureDockerAddress(localAddress())
       await runCompose('pull', [], { timeoutMs: 600_000 })
       await runCompose('up', ['-d', '--force-recreate'], { timeoutMs: 600_000 })
-      return { action, message: '镜像已更新并重建容器' }
+      // 新镜像可能带新的连接器版本，重建后再决定换取地址
+      const endpoint = await decideTvTokenAfterStart()
+      return { action, message: `镜像已更新并重建容器；${endpoint.message}` }
+    }
     default:
       throw badRequest('不支持的操作', '仅支持启动、停止、重启、更新')
   }
 }
 
 /** 读取容器日志尾部。 */
-export async function alistLogs(tail = 200) {
+export async function alistLogs(tail = 200, service = 'alist') {
   const count = Number.isInteger(tail) ? Math.min(Math.max(tail, 1), 2000) : 200
-  const result = await runDocker(['logs', '--tail', String(count), alistContainer])
+  /*
+   * 连接器也允许看日志：它依赖外网服务，出问题只表现为「换取失败」，
+   * 没有它的 stderr 根本分不清是网络、上游变更还是 Token 类型不匹配。
+   * 容器名来自常量白名单，不接受调用方传入。
+   */
+  const container = service === 'tvtoken' ? TV_TOKEN_CONTAINER : alistContainer
+  const result = await runDocker(['logs', '--tail', String(count), container])
   if (result.code !== 0) {
     const explained = explainDockerFailure(result.stderr, 'logs')
     // 日志面板会每几秒自动拉一次：如果这里抛 500，浏览器控制台会被

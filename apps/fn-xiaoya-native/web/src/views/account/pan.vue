@@ -114,16 +114,6 @@
       // 绝大多数用户不用动它，扫码时会自动填好
       '扫码时自动填入，一般不用改。只有自建换取服务时才需要替换；留空会报 invalid client_id'
     ),
-    plainRow(
-      'tvTokenUrl',
-      'TV Token 换取地址',
-      /*
-       * 连接器随应用默认创建，但不默认启用：标准 Open Token 会被它判为
-       * 失效，只有用户确认要用时才填。地址是「容器视角」，必须写服务名，
-       * 不能写 127.0.0.1（那是容器自己）。
-       */
-      '可选。内置连接器已随应用创建，bridge 模式填 http://aliyuntvtoken:34278/oauth/alipan/token，host 模式填 http://127.0.0.1:34278/oauth/alipan/token；留空用上面的换取服务'
-    ),
     plainRow('transferFolderId', '转存目录 ID', '必须 40 位；阿里云盘资源库中转存目录的 folder id')
   ])
 

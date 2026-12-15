@@ -16,6 +16,7 @@ import {
   alistAction,
   alistLogs,
   alistStatus,
+  applyTvTokenConnector,
   probeDocker,
   readAlistImage,
   writeAlistImage,
@@ -360,8 +361,18 @@ export function registerRoutes(router) {
      * 重启失败不阻断保存：配置已经落盘，下次启动同样生效；把失败原因
      * 一并返回，前端可以如实告知。
      */
+    /*
+     * 连接器开关要立即生效：起停容器、切换换取地址、必要时重启小雅。
+     * 它自己会处理重启，因此不再走下面的通用重启逻辑。
+     */
+    let connector
+    if (switches?.tvTokenConnector !== undefined) {
+      connector = await applyTvTokenConnector(switches.tvTokenConnector === true)
+      if (switches.tvTokenConnector === false) delete switches.tvTokenConnector
+    }
+
     const restart = await restartIfNeeded(values, switches)
-    return ok({ results: result, restart })
+    return ok({ results: result, restart, connector })
   })
 
   /* ── 小雅容器 ─────────────────────────────────────── */
@@ -379,7 +390,8 @@ export function registerRoutes(router) {
 
   router.get('/api/alist/logs', async ({ query }) => {
     const tail = Number.parseInt(String(query.tail ?? '200'), 10)
-    return ok(await alistLogs(Number.isNaN(tail) ? 200 : tail))
+    const service = query.service === 'tvtoken' ? 'tvtoken' : 'alist'
+    return ok(await alistLogs(Number.isNaN(tail) ? 200 : tail, service))
   })
 
   router.get('/api/alist/image', async () => ok({ image: readAlistImage() }))

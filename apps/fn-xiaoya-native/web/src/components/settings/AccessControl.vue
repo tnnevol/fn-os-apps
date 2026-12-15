@@ -19,7 +19,12 @@
   defineOptions({ name: 'AccessControl' })
 
   const config = ref<ConfigState>({ values: {}, secrets: {}, switches: {} })
-  const switches = reactive({ forceLogin: false, noSign: false, ali2115: false })
+  const switches = reactive({
+    forceLogin: false,
+    noSign: false,
+    ali2115: false,
+    tvTokenConnector: false
+  })
   const password = ref('')
   const recyclePassword = ref('')
   const saving = ref(false)
@@ -33,6 +38,7 @@
     switches.forceLogin = res.data.data.switches.forceLogin ?? false
     switches.noSign = res.data.data.switches.noSign ?? false
     switches.ali2115 = res.data.data.switches.ali2115 ?? false
+    switches.tvTokenConnector = res.data.data.switches.tvTokenConnector ?? false
   }
 
   /**
@@ -42,7 +48,7 @@
    * 这里如实展示（「已保存并重启」/「启动后生效」/「重启失败」），
    * 避免用户以为点了没反应又去手动重启一次。
    */
-  async function saveSwitch(key: 'forceLogin' | 'noSign' | 'ali2115') {
+  async function saveSwitch(key: 'forceLogin' | 'noSign' | 'ali2115' | 'tvTokenConnector') {
     try {
       const res = await saveConfig({ switches: { [key]: switches[key] } })
       ElMessage.success(res.data.restart?.message || '已保存')
@@ -150,6 +156,13 @@
           <ElSwitch v-model="switches.ali2115" @change="saveSwitch('ali2115')" />
           <span class="access__hint">
             需先在「网盘授权」配好 115 Cookie；开启后会写入 ali2115.txt 并重启小雅服务。
+          </span>
+        </ElFormItem>
+        <ElFormItem label="TV Token 连接器">
+          <ElSwitch v-model="switches.tvTokenConnector" @change="saveSwitch('tvTokenConnector')" />
+          <span class="access__hint">
+            仅在拿到阿里云盘 TV 端 Token 时开启；标准 Open Token 会被连接器拒绝，
+            开启后换取地址自动切到内网服务名。
           </span>
         </ElFormItem>
       </ElForm>

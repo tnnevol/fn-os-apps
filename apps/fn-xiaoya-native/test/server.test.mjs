@@ -807,16 +807,41 @@ test('compose：默认同时创建小雅与 TV Token 连接器，并写换取地
   assert.match(yaml, /container_name: fn-xiaoya-aliyuntvtoken/)
   assert.match(yaml, /127\.0\.0\.1:34278:34278/)
 
-  // 连接器只创建，不自动把换取地址改成内置的：
-  // 标准 Open Token 会被连接器判失效，默认改动会弄坏原本可用的配置
+  // 换取地址由应用在启动前决定（用户不再手动配置）
   const tvFile = join(paths.configDir, 'open_tv_token_url.txt')
   rmSync(tvFile, { force: true })
-  manager.writeCompose('xiaoyaliu/alist:latest')
-  assert.equal(existsSync(tvFile), false, 'writeCompose 不应自动写换取地址')
+  store.writeConfig({ openToken: 'a'.repeat(280) })
+  // 回退目标取 opentokenUrl；固定成公共默认值，断言才有确定结果
+  store.writeConfig({ opentokenUrl: 'http://auth.xiaoya.pro/api/ali_open/refresh' })
 
-  // 但地址本身要按网络模式给出，供面板提示用户按需填入
+  // 开关关闭 → 一律公共换取服务（连接器默认不启用）
+  const okProbe = async () => ({ ok: true, message: '有效' })
+  let decision = await manager.ensureTvTokenEndpoint({ probe: okProbe })
+  assert.equal(decision.usedTvToken, false)
+  assert.match(readFileSync(tvFile, 'utf8'), /auth\.xiaoya\.pro\/api\/ali_open\/refresh/)
+
+  // 开关打开且探测成功 → 写内网地址
+  store.writeSwitches({ tvTokenConnector: true })
+  decision = await manager.ensureTvTokenEndpoint({ probe: okProbe })
+  assert.equal(decision.usedTvToken, true)
+  assert.match(readFileSync(tvFile, 'utf8'), /http:\/\/aliyuntvtoken:34278\/oauth\/alipan\/token/)
+
+  // 开关打开但连接器不可用 → 回退公共换取服务，并说明原因
+  const failProbe = async () => ({ ok: false, message: '500' })
+  decision = await manager.ensureTvTokenEndpoint({ probe: failProbe })
+  assert.equal(decision.usedTvToken, false)
+  assert.match(decision.message, /回退公共换取服务/)
+  assert.match(readFileSync(tvFile, 'utf8'), /auth\.xiaoya\.pro\/api\/ali_open\/refresh/)
+
+  // 用户自己写的地址不覆盖
+  writeFileSync(tvFile, 'https://custom.example.com/token\n')
+  await manager.ensureTvTokenEndpoint({ probe: okProbe })
+  assert.match(readFileSync(tvFile, 'utf8'), /custom\.example\.com/)
+
   assert.equal(manager.tvTokenUrlFor('xiaoyaliu/alist:latest'), 'http://aliyuntvtoken:34278/oauth/alipan/token')
   assert.equal(manager.tvTokenUrlFor('xiaoyaliu/alist:hostmode'), 'http://127.0.0.1:34278/oauth/alipan/token')
+
+  store.writeSwitches({ tvTokenConnector: false })
 })
 
 test('健康检查：容器内地址映射为宿主可探测地址', async () => {

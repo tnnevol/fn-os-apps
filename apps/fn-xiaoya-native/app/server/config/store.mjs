@@ -150,6 +150,15 @@ const flags = [
    * 默认关闭，需要时在常规设置里打开。
    */
   { key: 'embyPorts', file: 'emby_ports.txt', label: '暴露 Emby 端口' },
+  /**
+   * 是否启用内置 TV Token 连接器。
+   *
+   * 默认关闭：连接器只认 TV 端 Token，标准 Open Token 会被上游拒绝
+   * （真机实测 500 KeyError: 'data'），默认启用会让小雅刷新失败。
+   * 打开后 compose 会带上 --profile tvtoken 启动连接器，并把换取地址
+   * 切到内网服务名。
+   */
+  { key: 'tvTokenConnector', file: 'tv_token_connector.txt', label: '启用内置 TV Token 连接器' },
 ]
 
 const byKey = new Map(fields.map(f => [f.key, f]))
