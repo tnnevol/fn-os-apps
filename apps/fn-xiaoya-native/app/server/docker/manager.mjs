@@ -11,13 +11,15 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot } from '../paths.mjs'
 import { readConfig } from '../config/store.mjs'
+import { ensureDockerAddress } from '../config/sign.mjs'
+import { checkPorts, localAddress } from '../system/net.mjs'
 import { AppError, badRequest, conflict, serverError } from '../http/respond.mjs'
 
 /** 允许的容器动作：路由只能从这里选，不接受任意命令。 */
 export const ALIST_ACTIONS = new Set(['start', 'stop', 'restart', 'update'])
 
 /** 镜像来源约束：只允许官方小雅镜像，避免被改成任意镜像。 */
-const allowedImagePattern = /^xiaoyaliu\/alist:(latest|hostmode)$/
+const allowedImagePattern = /^xiaoyaliu\/alist:(?:latest|hostmode)$/
 
 /**
  * 运行 docker，返回 { code, stdout, stderr }。
@@ -295,7 +297,7 @@ export async function alistStatus() {
     // 事实描述，不该当成 500：否则概览页会弹「服务器错误」，而实际只是没装 Docker。
     // 真正的故障信息仍通过 exists/running 之外的 dockerUnavailable 字段带出，
     // 由前端提示「请先启动 Docker」。
-    if (/docker.*(未运行|不可用|not found|denied|permission)|Cannot connect to the Docker daemon/i.test(`${explained.message} ${result.stderr}`)
+    if (/docker.*(?:未运行|不可用|not found|denied|permission)|Cannot connect to the Docker daemon/i.test(`${explained.message} ${result.stderr}`)
       || result.stderr.includes('docker: not found')
       || result.stderr.includes('/var/run/docker.sock')) {
       return {
