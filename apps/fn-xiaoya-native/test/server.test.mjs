@@ -707,3 +707,54 @@ test('元数据同步：同时提交开关与目录时不应被空目录挡住',
   assert.equal(saved.enabled, true)
   assert.deepEqual(saved.paths, ['每日更新'])
 })
+
+test('网关反代：HTML/CSS 的绝对路径补网关前缀，相对路径不动', async () => {
+  const { rewriteAbsolutePaths } = await import('../app/server/http/alist-proxy.mjs')
+  const base = '/app/fn-xiaoya-native/alist'
+
+  // 属性型绝对路径要补前缀
+  assert.equal(
+    rewriteAbsolutePaths('<script src="/assets/a.js"></script>'),
+    `<script src="${base}/assets/a.js"></script>`,
+  )
+  assert.equal(
+    rewriteAbsolutePaths('<link rel="stylesheet" href="/assets/b.css">'),
+    `<link rel="stylesheet" href="${base}/assets/b.css">`,
+  )
+
+  // 相对路径原样保留：它相对当前页面解析，天然带前缀
+  assert.equal(rewriteAbsolutePaths('<img src="pic.png">'), '<img src="pic.png">')
+  assert.equal(rewriteAbsolutePaths('<img src="../x.png">'), '<img src="../x.png">')
+
+  // 协议相对地址与已带前缀的值不能二次拼接
+  assert.equal(rewriteAbsolutePaths('<a href="//cdn.example.com/x"></a>'), '<a href="//cdn.example.com/x"></a>')
+  const prefixed = `<script src="${base}/assets/a.js"></script>`
+  assert.equal(rewriteAbsolutePaths(prefixed), prefixed)
+
+  // CSS 与内联样式里的 url()
+  assert.equal(
+    rewriteAbsolutePaths('<style>.x{background:url(/bg.jpg)}</style>'),
+    `<style>.x{background:url(${base}/bg.jpg)}</style>`,
+  )
+
+  // 小雅运行时配置：base_path 决定 SPA 的 API 前缀
+  assert.equal(
+    rewriteAbsolutePaths("window.ALIST = { base_path: '/', api: undefined }"),
+    `window.ALIST = { base_path: '${base}', api: undefined }`,
+  )
+})
+
+test('网关反代：预加载列表与 data-src 不重复加前缀', async () => {
+  const { rewriteAbsolutePaths } = await import('../app/server/http/alist-proxy.mjs')
+
+  // 这两处由首页内联脚本按 __dynamic_base__（即 cdn）自行加点缀，
+  // 代理不能再加，否则会出现 /app/.../app/... 双前缀（实测踩到）
+  assert.equal(
+    rewriteAbsolutePaths('preloads=[{"attrs":{"src":"/assets/a.js"}}]'),
+    'preloads=[{"attrs":{"src":"/assets/a.js"}}]',
+  )
+  assert.equal(
+    rewriteAbsolutePaths('<script data-src="/assets/l.js"></script>'),
+    '<script data-src="/assets/l.js"></script>',
+  )
+})
