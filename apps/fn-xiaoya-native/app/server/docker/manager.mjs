@@ -191,28 +191,18 @@ export function writeCompose(image = 'xiaoyaliu/alist:latest') {
   const includeEmby = readEmbyPortsSwitch()
   const ports = includeEmby ? [BASE_PORT, ...EMBY_PORTS] : [BASE_PORT]
   writeFileSync(path, composeYaml({ image: safeImage, ports }), { mode: 0o644 })
-  ensureTvTokenUrl(safeImage)
   return { path, image: safeImage }
 }
 
-/**
- * 确保 `open_tv_token_url.txt` 指向随应用一起启动的连接器。
+/*
+ * 内置连接器只负责「创建」，不自动改成默认换取地址。
  *
- * 只在文件不存在时写：用户可能自己填了外部换取服务（面板里的
- * 「TV Token 换取地址」），那是他的显式选择，不能覆盖。
+ * 实测把 open_tv_token_url.txt 默认指向连接器后，标准 Open Token
+ * （auth.xiaoya.pro 换来的那串）会被连接器判为失效，原本可用的配置
+ * 反而坏掉。上游脚本 5-5 也是安装后显式写入该文件、再重启容器。
  *
- * 上游脚本 5-5 安装连接器后也是写这个文件，语义一致。
+ * 因此这里只导出地址，由面板提示用户按需填入。
  */
-function ensureTvTokenUrl(image) {
-  const path = join(configDir, 'open_tv_token_url.txt')
-  if (existsSync(path)) return
-  try {
-    writeFileSync(path, `${tvTokenUrlFor(image)}\n`, { mode: 0o644 })
-  }
-  catch {
-    // 写不进去不影响容器启动：容器会退回公共换取服务
-  }
-}
 
 /**
  * 按小雅的网络模式选择连接器地址。
@@ -438,7 +428,12 @@ export async function alistAction(action) {
         }
       }
       const address = ensureDockerAddress(localAddress())
-      await runCompose('up', ['-d'])
+      /*
+       * 首次启动要拉连接器镜像（约 81MB），2 分钟的默认超时会在拉取
+       * 途中被判失败，用户看到 500 却只差最后一步。给 compose 单独的
+       * 长超时，并在失败提示里说明可重试。
+       */
+      await runCompose('up', ['-d'], { timeoutMs: 600_000 })
       return {
         action,
         message: address.written ? `小雅已启动，对外地址已写入 ${address.address}` : '小雅已启动',
@@ -452,8 +447,8 @@ export async function alistAction(action) {
       return { action, message: '小雅已重启' }
     case 'update':
       ensureDockerAddress(localAddress())
-      await runCompose('pull')
-      await runCompose('up', ['-d', '--force-recreate'])
+      await runCompose('pull', [], { timeoutMs: 600_000 })
+      await runCompose('up', ['-d', '--force-recreate'], { timeoutMs: 600_000 })
       return { action, message: '镜像已更新并重建容器' }
     default:
       throw badRequest('不支持的操作', '仅支持启动、停止、重启、更新')

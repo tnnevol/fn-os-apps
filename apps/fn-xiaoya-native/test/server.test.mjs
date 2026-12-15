@@ -807,20 +807,16 @@ test('compose：默认同时创建小雅与 TV Token 连接器，并写换取地
   assert.match(yaml, /container_name: fn-xiaoya-aliyuntvtoken/)
   assert.match(yaml, /127\.0\.0\.1:34278:34278/)
 
-  // 换取地址按网络模式选择：bridge 用服务名，hostmode 用宿主回环
+  // 连接器只创建，不自动把换取地址改成内置的：
+  // 标准 Open Token 会被连接器判失效，默认改动会弄坏原本可用的配置
   const tvFile = join(paths.configDir, 'open_tv_token_url.txt')
   rmSync(tvFile, { force: true })
   manager.writeCompose('xiaoyaliu/alist:latest')
-  assert.match(readFileSync(tvFile, 'utf8'), /http:\/\/aliyuntvtoken:34278\/oauth\/alipan\/token/)
+  assert.equal(existsSync(tvFile), false, 'writeCompose 不应自动写换取地址')
 
-  rmSync(tvFile, { force: true })
-  manager.writeCompose('xiaoyaliu/alist:hostmode')
-  assert.match(readFileSync(tvFile, 'utf8'), /http:\/\/127\.0\.0\.1:34278\/oauth\/alipan\/token/)
-
-  // 用户已配置时不覆盖
-  writeFileSync(tvFile, 'https://custom.example.com/token\n')
-  manager.writeCompose('xiaoyaliu/alist:latest')
-  assert.match(readFileSync(tvFile, 'utf8'), /custom\.example\.com/)
+  // 但地址本身要按网络模式给出，供面板提示用户按需填入
+  assert.equal(manager.tvTokenUrlFor('xiaoyaliu/alist:latest'), 'http://aliyuntvtoken:34278/oauth/alipan/token')
+  assert.equal(manager.tvTokenUrlFor('xiaoyaliu/alist:hostmode'), 'http://127.0.0.1:34278/oauth/alipan/token')
 })
 
 test('健康检查：容器内地址映射为宿主可探测地址', async () => {
