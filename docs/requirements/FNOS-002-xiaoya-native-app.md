@@ -5,7 +5,7 @@ id: FNOS-002
 status: 规划中
 owner: tnnevol
 targetVersion: v7.x
-lastVerified: 2026-11-17
+lastVerified: 2026-12-15
 ---
 
 # FNOS-002 小雅 Alist 飞牛原生应用
@@ -70,7 +70,8 @@ lastVerified: 2026-11-17
 | FNOS-002-02 | P0 | 前后端分离骨架与网关入口 | 开发环境前后端独立启动；生产环境通过 `/app/fn-xiaoya-native` 统一网关访问 | <Badge type="warning" text="规划中" /> |
 | FNOS-002-03 | P0 | 小雅 Alist 容器生命周期 | 面板可启动、停止、重启、更新小雅容器并看到容器状态与日志尾部 | <Badge type="warning" text="规划中" /> |
 | FNOS-002-04 | P0 | 账号授权（阿里云盘 Token） | 用户扫码或粘贴获取 Refresh/Open Token，面板显示校验结果 | <Badge type="warning" text="规划中" /> |
-| FNOS-002-05 | P0 | 网盘 Cookie 与转存配置 | 用户配置 115/夸克/UC Cookie、115 回收站密码、转存目录、强制登录密码 | <Badge type="warning" text="规划中" /> |
+| FNOS-002-05 | P0 | 网盘 Cookie 与转存配置 | 用户配置 115/夸克/UC Cookie、115 回收站密码、转存目录（来自阿里云盘资源库）、强制登录密码 | <Badge type="warning" text="规划中" /> |
+| FNOS-002-11 | P1 | 阿里云盘 TV Token 换取地址 | 可选配置自建 TV Token 连接器地址，容器与面板都从该地址刷新 Open Token | <Badge type="warning" text="规划中" /> |
 | FNOS-002-06 | P1 | 元数据下载与解压任务 | 用户在面板对元数据包执行下载、解压、下载并解压、指定目录解压，并查看进度与日志 | <Badge type="warning" text="规划中" /> |
 | FNOS-002-07 | P1 | 服务连通性与磁盘检查 | 面板显示小雅连通性、下载地址签名可用性、目标目录容量 | <Badge type="warning" text="规划中" /> |
 | FNOS-002-08 | P1 | 周边服务开关 | 用户可按需启用/停用 TVBox、115 Cleaner、Proxy、助手等伴随能力 | <Badge type="warning" text="规划中" /> |
@@ -122,6 +123,8 @@ lastVerified: 2026-11-17
 | FNOS-002-AC-03 | P0 | 生产环境通过 `/app/fn-xiaoya-native` 可打开面板；未登录请求被网关拦截；面板能读到 `X-Trim-Username` |
 | FNOS-002-AC-04 | P0 | 面板可启动/停止/重启小雅容器，状态与 `docker ps` 一致；容器名与项目名来自应用配置 |
 | FNOS-002-AC-05 | P0 | 面板可完成阿里云盘 Token 授权并落盘；Token 掩码显示；授权失败不覆盖已有配置 |
+| FNOS-002-AC-11 | P0 | 转存目录选择器列出的目录来自阿里云盘资源库（无资源库时回退备份盘并在面板说明）；保存目录 ID 时同步写入 `folder_type.txt`，容器日志不出现 `NotFound.ParentFileId` |
+| FNOS-002-AC-12 | P1 | 配置 TV Token 换取地址后，面板与小雅容器使用同一地址刷新 Open Token；未配置时沿用 Open Token 换取服务 |
 | FNOS-002-AC-06 | P0 | 后端拒绝任何非白名单 Docker 操作与非应用目录路径；构造恶意请求不产生副作用 |
 | FNOS-002-AC-07 | P1 | 元数据任务可下载并校验大小，进度与阶段在面板可见；失败有原因与建议，不留下可误解压的半成品 |
 | FNOS-002-AC-08 | P1 | 磁盘空间不足与连通性失败在面板有明确提示，且不创建任务 |
@@ -144,3 +147,4 @@ lastVerified: 2026-11-17
 | 日期 | 变更 |
 | --- | --- |
 | 2026-11-17 | 建立需求文档：确认非 root 边界、仅小雅本体使用 Docker、开发环境不依赖飞牛 API、生产接入统一网关 |
+| 2026-12-15 | 补 AC-11/AC-12：转存目录必须来自资源库并与 `folder_type.txt` 同盘；新增可选 TV Token 换取地址。真机确认 `ParentFileId` 与 93.6 KB 异常下载均由盘选错导致 |
