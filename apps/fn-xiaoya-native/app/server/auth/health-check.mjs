@@ -114,7 +114,14 @@ async function checkOpenToken() {
     return { status: UNKNOWN, message: '未配置' }
   }
 
-  const endpoint = secret('opentokenUrl') || 'http://auth.xiaoya.pro/api/ali_open/refresh'
+  /*
+   * 换取地址优先级与上游一致：TV Token 连接器 > 通用 Open Token 服务。
+   *
+   * 小雅容器自己也是先看 open_tv_token_url.txt；面板用错地址会得出
+   * 与容器不同的结论（面板说有效、容器刷新失败），所以这里必须对齐。
+   */
+  const tvEndpoint = secret('tvTokenUrl')
+  const endpoint = tvEndpoint || secret('opentokenUrl') || 'http://auth.xiaoya.pro/api/ali_open/refresh'
   try {
     const response = await fetch(endpoint, {
       method: 'POST',

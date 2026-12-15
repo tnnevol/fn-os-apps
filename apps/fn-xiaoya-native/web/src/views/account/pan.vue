@@ -458,7 +458,13 @@
       // 绝大多数用户不用动它，扫码时会自动填好
       '扫码时自动填入，一般不用改。只有自建换取服务时才需要替换；留空会报 invalid client_id'
     ),
-    plainRow('transferFolderId', '转存目录 ID', '必须 40 位；阿里云盘转存目录的 folder id')
+    plainRow(
+      'tvTokenUrl',
+      'TV Token 换取地址',
+      // 只有装了 5-5 的 TV Token 连接器才需要；地址必须容器内可达
+      '可选。装了 TV Token 连接器时填 http://172.17.0.1:34278/oauth/alipan/token；留空则用上面的换取服务'
+    ),
+    plainRow('transferFolderId', '转存目录 ID', '必须 40 位；阿里云盘资源库中转存目录的 folder id')
   ])
 
   const pan115Rows = computed<CredentialRow[]>(() => [
