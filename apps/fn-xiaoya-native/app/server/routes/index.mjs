@@ -45,7 +45,7 @@ import {
   writeSchedule,
 } from '../schedule/runner.mjs'
 import { getSharedFolders, hasTrimApi } from '../trim/api.mjs'
-import { DEFAULT_AVAILABLE_PATHS, readSyncConfig, writeSyncConfig } from '../sync/metadata.mjs'
+import { readSyncConfig, writeSyncConfig } from '../sync/metadata.mjs'
 import { listMirrors, pickFastestMirror, resetMirrorCache } from '../sync/mirror.mjs'
 import { fetchTree } from '../sync/tree.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
@@ -510,10 +510,12 @@ export function registerRoutes(router) {
   /** 同步配置 + 可用目录清单。 */
   router.get('/api/sync', async () => {
     const config = readSyncConfig()
-    // 兜底清单只用于「目录树还没抓到时」的初始展示。
-    // 真正可选目录由 /api/sync/tree 实时抓取；这里把已保存的目录并进来，
-    // 保证用户自建目录（例如「测试」）即使不在兜底清单里也能回显。
-    const availablePaths = [...new Set([...DEFAULT_AVAILABLE_PATHS, ...config.paths])]
+    /*
+     * 可选目录只有两个来源：用户已保存的目录（回显用）与目录树。
+     * 这里不再塞一份「兜底清单」——新装应用不该在面板里凭空出现一批
+     * 没抓取过的目录名，用户会觉得默认勾好了。
+     */
+    const availablePaths = [...new Set(config.paths)]
     return ok({
       config,
       availablePaths,

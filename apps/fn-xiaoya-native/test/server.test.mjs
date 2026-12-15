@@ -494,10 +494,10 @@ test('小雅反代：只接管 /alist 前缀，且不越界到相似路径', asy
   assert.equal(isAlistProxyPath('/api/system/health'), false)
 })
 
-test('元数据同步：自建目录能保存并回读（不按兜底清单过滤）', async () => {
+test('元数据同步：自建目录能保存并回读（不按固定清单过滤）', async () => {
   const meta = await import('../app/server/sync/metadata.mjs')
 
-  // 「测试」不在 DEFAULT_AVAILABLE_PATHS 里，但必须能保存——
+  // 「测试」不在任何预设清单里，但必须能保存——
   // 曾经在读端用白名单过滤，导致保存成功、刷新变空。
   const saved = meta.writeSyncConfig({ paths: ['测试', '电影'] })
   assert.deepEqual(saved.paths, ['测试', '电影'])
@@ -513,6 +513,33 @@ test('元数据同步：自建目录能保存并回读（不按兜底清单过�
   assert.throws(
     () => meta.writeSyncConfig({ paths: [''] }),
     (error) => error.status === 400,
+  )
+})
+
+test('元数据同步：新装默认不勾任何目录，空目录不允许开启', async () => {
+  const meta = await import('../app/server/sync/metadata.mjs')
+  const { writeFileSync, mkdirSync } = await import('node:fs')
+  const { dirname } = await import('node:path')
+
+  // 清掉 sync.json，回到「新装」状态
+  rmSync(join(paths.stateDir, 'sync.json'), { force: true })
+  assert.deepEqual(meta.readSyncConfig().paths, [], '新装不应预勾任何同步目录')
+
+  // 授权一个可用目录，排除「未授权」这条更早的错误
+  mkdirSync(dirname(join(paths.stateDir, 'media-dir.json')), { recursive: true })
+  writeFileSync(
+    join(paths.stateDir, 'media-dir.json'),
+    JSON.stringify({ root: paths.mediaRoot, subdir: '' }),
+  )
+
+  // 没有选目录就开启同步：保存阶段就该失败，而不是等定时任务静默失败
+  assert.throws(
+    () => meta.writeSyncConfig({ enabled: true, paths: [] }),
+    (error) => {
+      assert.equal(error.status, 400)
+      assert.match(error.message, /尚未选择要同步的目录/)
+      return true
+    },
   )
 })
 

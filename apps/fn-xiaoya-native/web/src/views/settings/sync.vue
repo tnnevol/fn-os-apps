@@ -72,7 +72,7 @@
 
             <p class="sync__hint sync__hint--block">
               目录树由 NAS 从最快的镜像代理抓取。可展开到子目录后勾选以减少同步量；
-              首次建议先只勾「每日更新」试跑一次。
+              首次建议先只勾一个目录试跑一次。
             </p>
           </div>
         </ElFormItem>
@@ -210,11 +210,9 @@
   import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
   import { useRouter } from 'vue-router'
   import { ElMessage } from 'element-plus'
-  import { Document, Folder } from '@element-plus/icons-vue'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import {
     fetchMediaDir,
-    fetchMirrors,
     fetchSync,
     fetchSyncState,
     fetchSyncTree,
@@ -238,8 +236,7 @@
     try {
       const res = await fetchMediaDir()
       mediaDirReady.value = res.data.configured === true
-    }
-    catch {
+    } catch {
       mediaDirReady.value = false
     }
   }

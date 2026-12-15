@@ -37,38 +37,20 @@ import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capa
  *
  * 用户勾选哪些，就只拉哪些目录的内容；不勾选不下载，避免一次拉全站。
  */
-/**
- * 兜底目录清单。
- *
- * 只用于「目录树还没抓取成功」时给前端一个初始值（例如未联网、镜像全挂）。
- * **不是**可接受路径的白名单：真实可选目录由镜像站实时抓取，
- * 用户自建目录（如「测试」）同样合法。
- *
- * 曾经把它当白名单在 readSyncConfig 里过滤，导致用户选了自建目录后
- * 保存成功、刷新却变成空——写端放行、读端静默丢弃。
- */
-export const DEFAULT_AVAILABLE_PATHS = [
-  '115',
-  'PikPak',
-  '动漫',
-  '每日更新',
-  '电影',
-  '电视剧',
-  '纪录片',
-  '纪录片（已刮削）',
-  '综艺',
-  '音乐',
-  '📺画质演示测试（4K，8K，HDR，Dolby）',
-]
-
 /** 配置文件名。 */
 const CONFIG_NAME = 'sync.json'
 
 /** 同步配置默认值。 */
 const DEFAULTS = {
   enabled: false,
-  /** 只同步这些顶层目录 */
-  paths: ['115', '每日更新', '纪录片（已刮削）', '音乐', '综艺'],
+  /**
+   * 只同步这些目录。
+   *
+   * 默认为空：同步是「把线上内容拉到本地」的动作，目录决定拉多少、
+   * 磁盘吃掉多少。新装应用不应该替用户预先勾好一批目录——那会让
+   * 用户一开同步就下载自己没要的内容。
+   */
+  paths: [],
   /** strm 内容替换：把线上地址前缀换成本地可访问的地址 */
   strmFrom: 'http://xiaoya.host:5678/d',
   strmTo: '',
@@ -187,12 +169,24 @@ export function writeSyncConfig(input) {
         '请先在「设置 → 常规设置」选择并授权一个目录',
       )
     }
+    /*
+     * 开启同步必须有至少一个目录。
+     *
+     * 否则定时器每轮都会在「没有选择要同步的目录」上失败，
+     * 用户看到的是同步一直不成功，而根因在另一个字段。
+     */
+    if (input.enabled === true && next.paths.length === 0) {
+      throw badRequest(
+        '尚未选择要同步的目录，无法开启同步',
+        '请先在「同步目录」中勾选至少一个目录',
+      )
+    }
     next.enabled = input.enabled === true
   }
 
   if (input?.paths !== undefined) {
     if (!Array.isArray(input.paths)) throw badRequest('paths 必须是数组', '请重新选择要同步的目录')
-    // 目录树允许选到任意层级（例如「每日更新/电影」），不能只认顶层 11 个。
+    // 目录树允许选到任意层级（例如「每日更新/电影」），不能只认顶层目录。
     // 这里只做「相对路径 + 不含 ..」的安全校验，是否存在交给抓取时判断。
     const invalid = input.paths.filter((p) => {
       if (typeof p !== 'string' || p === '') return true
@@ -274,7 +268,7 @@ export async function fetchScanEntries(mediaBase, paths) {
  */
 function parseDirectoryListing(html, dir, out) {
   // 匹配 <a href="...">...</a> 后面紧跟的时间与大小
-  const rowPattern = /<a\s+href="([^"]+)"[^>]*>[^<]+<\/a>\s*([0-9]{1,2}-[A-Za-z]{3}-[0-9]{4}\s+[0-9]{2}:[0-9]{2})\s+([0-9]+)/g
+  const rowPattern = /<a\s+href="([^"]+)"[^>]*>[^<]+<\/a>\s*(\d{1,2}-[A-Za-z]{3}-\d{4}\s+\d{2}:\d{2})\s+(\d+)/g
   let match = rowPattern.exec(html)
   while (match !== null) {
     const [, href, timeText, sizeText] = match
