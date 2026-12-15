@@ -689,3 +689,21 @@ test('应用日志：无文件时给出可读原因，不抛错', async () => {
     assert.match(result.reason ?? '', /尚未生成应用日志|读取应用日志失败/)
   }
 })
+
+test('元数据同步：同时提交开关与目录时不应被空目录挡住', async () => {
+  const meta = await import('../app/server/sync/metadata.mjs')
+  const { writeFileSync: write, mkdirSync: mk } = await import('node:fs')
+
+  // 先回到「没选目录」的状态，并确保有可写入的元数据目录
+  meta.writeSyncConfig({ enabled: false, paths: [] })
+  mk(join(paths.stateDir), { recursive: true })
+  write(
+    join(paths.stateDir, 'media-dir.json'),
+    JSON.stringify({ root: paths.mediaRoot, subdir: '' }),
+  )
+
+  // 面板保存时 enabled 与 paths 在同一个请求里：顺序错了会误报「尚未选择目录」
+  const saved = meta.writeSyncConfig({ enabled: true, paths: ['每日更新'] })
+  assert.equal(saved.enabled, true)
+  assert.deepEqual(saved.paths, ['每日更新'])
+})

@@ -12,7 +12,7 @@
  *    `>> "${TRIM_PKGVAR}/server.log"` 追加，格式是
  *    `YYYY-MM-DD HH:mm:ss - 消息`，比容器日志简单，不需要排序。
  */
-import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pkgVar } from '../paths.mjs'
 
@@ -99,6 +99,34 @@ export function sortLogLines(text) {
   })
 
   return sorted.flatMap(entry => entry.lines).join('\n')
+}
+
+/**
+ * 追加一行应用日志。
+ *
+ * 用途：让「元数据同步」这类跑在内存里的任务把过程写进同一个文件，
+ * 用户只需在「应用日志」里看一处就能追到同步与容器的全部输出，
+ * 不必在两个页面之间对照时间线。
+ *
+ * @param {string} message 日志内容（不包含时间前缀）
+ * @param {string} [scope] 来源标记，如 'sync'，会渲染成 `[sync]`
+ */
+export function appendAppLog(message, scope = '') {
+  const text = String(message ?? '').trim()
+  if (text === '') return
+  const stamp = new Date()
+  const pad = n => String(n).padStart(2, '0')
+  const time = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} `
+    + `${pad(stamp.getHours())}:${pad(stamp.getMinutes())}:${pad(stamp.getSeconds())}`
+  const prefix = scope === '' ? '' : `[${scope}] `
+  try {
+    appendFileSync(appLogPath(), `${time} - ${prefix}${text}\n`, { mode: 0o644 })
+    // 首次创建时补一次权限：生命周期脚本以包用户写，其它用户只读即可
+    chmodSync(appLogPath(), 0o644)
+  }
+  catch {
+    // 日志写不进去不应影响业务：内存里的任务日志仍然可用
+  }
 }
 
 /** 应用日志路径。 */

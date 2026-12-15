@@ -10,201 +10,6 @@
   2) strm 里的地址会被「替换」，因此本地文件大小与线上必然不同，
      应用改用 <文件名>.<线上大小>.meta 标记是否已同步。
 -->
-<template>
-  <div class="sync">
-    <GlassPanel title="同步设置" description="从小雅元数据站按文件增量同步，只更新有变化的文件。">
-      <ElForm label-width="150px" label-position="left">
-        <ElFormItem label="启用同步">
-          <!-- 没有元数据目录时同步无处写入，允许开启只会让定时任务每轮静默失败 -->
-          <ElSwitch v-model="form.enabled" :disabled="!mediaDirReady" />
-          <span class="sync__hint">
-            {{ mediaDirReady ? '关闭后手动与定时同步都不执行。' : '需先授权元数据目录才能开启。' }}
-          </span>
-          <!-- 未配置时直接给入口，不让用户自己去翻菜单 -->
-          <ElButton
-            v-if="!mediaDirReady"
-            link
-            type="primary"
-            class="sync__enable-link"
-            @click="goToGeneral"
-          >
-            去设置
-          </ElButton>
-        </ElFormItem>
-
-        <ElFormItem label="同步目录">
-          <div class="sync__dirs">
-            <!--
-              用 ElTreeSelect：多选下拉 + 内嵌树，原生支持懒加载与搜索。
-              比「标签 + 独立对话框」更紧凑，选中态由组件自己维护。
-            -->
-            <!--
-              目录可能勾很多（一部合集就能拆出十几个），逐个平铺会把选择器
-              撑到十几行高、挤掉下面的设置项。折叠成一行 + 「+N」，
-              需要逐个确认时悬停即可看到完整列表。
-            -->
-            <ElTreeSelect
-              v-model="selectedPaths"
-              :props="treeProps"
-              :cache-data="treeCacheData"
-              node-key="path"
-              multiple
-              show-checkbox
-              filterable
-              clearable
-              collapse-tags
-              collapse-tags-tooltip
-              :max-collapse-tags="3"
-              lazy
-              :load="loadTreeNode as any"
-              placeholder="选择要同步的目录"
-              class="sync__tree-select"
-            />
-
-            <div class="sync__dir-actions">
-              <ElButton size="small" text :loading="treeLoading" @click="reloadTree">
-                刷新目录
-              </ElButton>
-              <span v-if="mirrorInfo" class="sync__mirror">
-                当前镜像：<code>{{ mirrorInfo }}</code>
-              </span>
-            </div>
-
-            <p class="sync__hint sync__hint--block">
-              目录树由 NAS 从最快的镜像代理抓取。可展开到子目录后勾选以减少同步量；
-              首次建议先只勾一个目录试跑一次。
-            </p>
-          </div>
-        </ElFormItem>
-
-        <ElFormItem label="strm 地址替换">
-          <div class="sync__strm">
-            <ElInput
-              v-model="form.strmFrom"
-              placeholder="被替换的内容，例如 http://xiaoya.host:5678/d"
-            />
-            <span class="sync__arrow">→</span>
-            <ElInput
-              v-model="form.strmTo"
-              placeholder="替换成的地址，例如 https://pan.example.com/d/xiaoya"
-            />
-          </div>
-          <p class="sync__hint sync__hint--block">
-            两项都填写才会替换；留空则按线上原文写入。替换后文件大小会变， 应用用
-            <code>文件名.线上大小.meta</code> 标记同步状态，不会因此重复下载。
-          </p>
-        </ElFormItem>
-
-        <ElFormItem label="同时更新 nfo">
-          <ElSwitch v-model="form.nfo" />
-          <span class="sync__hint">关闭后只同步 strm 与图片。</span>
-        </ElFormItem>
-
-        <ElFormItem label="并发数">
-          <ElInputNumber v-model="form.count" :min="limits.min" :max="limits.max" />
-          <span class="sync__hint"> 同时下载的文件数，压力大就调小。 </span>
-          <p v-if="capacity" class="sync__hint sync__hint--block">
-            <!--
-              16 是「这台设备适合用多少」的推荐值，不是上限：
-              上游脚本按网盘类型给 2/4/6 线程，本身没有上限概念，
-              这里也不该把推荐值说成封顶。
-            -->
-            推荐 <strong>{{ capacity.recommended }}</strong>（{{ capacity.reason }}）。
-            这是按设备性能算出的建议值，不是上限，可自行调高至 {{ limits.max }}。
-            <ElButton
-              v-if="form.count !== capacity.recommended"
-              link
-              type="primary"
-              @click="form.count = capacity.recommended"
-            >
-              用推荐值
-            </ElButton>
-          </p>
-        </ElFormItem>
-
-        <ElFormItem label="定时执行">
-          <div class="sync__schedule">
-            <!--
-              用「模式 + 时间」而不是日期面板：原生日期面板要求年月日时分
-              五项逐级选全，对「每天凌晨 3 点」这类需求是多余负担。
-              这里按模式只暴露必填字段，与定时器语义一致。
-            -->
-            <ElSelect v-model="schedule.mode" class="sync__schedule-mode">
-              <ElOption label="不启用定时" value="off" />
-              <ElOption label="每天" value="daily" />
-              <ElOption label="每周" value="weekly" />
-              <ElOption label="每月" value="monthly" />
-            </ElSelect>
-
-            <template v-if="schedule.mode !== 'off'">
-              <ElSelect
-                v-if="schedule.mode === 'weekly'"
-                v-model="schedule.day"
-                class="sync__schedule-day"
-                placeholder="星期"
-              >
-                <ElOption v-for="(name, i) in WEEK_NAMES" :key="i" :label="name" :value="i" />
-              </ElSelect>
-
-              <ElSelect
-                v-if="schedule.mode === 'monthly'"
-                v-model="schedule.day"
-                class="sync__schedule-day"
-                placeholder="日期"
-              >
-                <ElOption v-for="d in 31" :key="d" :label="`${d} 日`" :value="d" />
-              </ElSelect>
-
-              <ElTimePicker
-                v-model="scheduleTime"
-                format="HH:mm"
-                value-format="HH:mm"
-                placeholder="时间"
-                class="sync__schedule-time"
-              />
-            </template>
-          </div>
-          <p class="sync__hint sync__hint--block">
-            {{ scheduleAdvice }}
-          </p>
-        </ElFormItem>
-
-        <ElFormItem>
-          <ElButton type="primary" :loading="saving" @click="save">保存设置</ElButton>
-          <ElButton :loading="starting" :disabled="state.running" @click="run">立即同步</ElButton>
-        </ElFormItem>
-      </ElForm>
-    </GlassPanel>
-
-    <GlassPanel title="同步状态" description="进度与最近一次结果">
-      <template #header>
-        <ElButton size="small" :loading="loading" @click="loadState">刷新</ElButton>
-      </template>
-
-      <ElDescriptions :column="2" size="small" border>
-        <ElDescriptionsItem label="状态">
-          <ElTag :type="statusType" effect="light" size="small">{{ statusText }}</ElTag>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="进度">
-          {{ state.done }} / {{ state.total || '—' }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="已更新">{{ state.downloaded }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="已跳过">{{ state.skipped }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="失败">{{ state.failed }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="说明">{{ state.message || '—' }}</ElDescriptionsItem>
-      </ElDescriptions>
-
-      <ElProgress
-        v-if="state.running && state.total > 0"
-        :percentage="Math.floor((state.done / state.total) * 100)"
-        :stroke-width="8"
-        style="margin-top: 16px"
-      />
-
-      <pre class="sync__logs">{{ logs }}</pre>
-    </GlassPanel>
-  </div>
-</template>
 
 <script setup lang="ts">
   import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -357,6 +162,10 @@
     failed: '失败'
   }
 
+  function goAppLog() {
+    void router.push('/logs')
+  }
+
   const statusText = computed(() => STATUS_TEXT[state.value.status] ?? state.value.status)
   const statusType = computed(() => {
     if (state.value.status === 'running') return 'primary'
@@ -364,8 +173,6 @@
     if (state.value.status === 'failed') return 'danger'
     return 'info'
   })
-
-  const logs = computed(() => (state.value.logs ?? []).join('\n') || '（暂无日志）')
 
   async function load() {
     const res = await fetchSync()
@@ -692,6 +499,220 @@
   })
 </script>
 
+<template>
+  <div class="sync">
+    <GlassPanel title="同步设置" description="从小雅元数据站按文件增量同步，只更新有变化的文件。">
+      <ElForm label-width="150px" label-position="left">
+        <ElFormItem label="启用同步">
+          <!-- 没有元数据目录时同步无处写入，允许开启只会让定时任务每轮静默失败 -->
+          <ElSwitch v-model="form.enabled" :disabled="!mediaDirReady" />
+          <span class="sync__hint">
+            {{ mediaDirReady ? '关闭后手动与定时同步都不执行。' : '需先授权元数据目录才能开启。' }}
+          </span>
+          <!-- 未配置时直接给入口，不让用户自己去翻菜单 -->
+          <ElButton
+            v-if="!mediaDirReady"
+            link
+            type="primary"
+            class="sync__enable-link"
+            @click="goToGeneral"
+          >
+            去设置
+          </ElButton>
+        </ElFormItem>
+
+        <ElFormItem label="同步目录">
+          <div class="sync__dirs">
+            <!--
+              用 ElTreeSelect：多选下拉 + 内嵌树，原生支持懒加载与搜索。
+              比「标签 + 独立对话框」更紧凑，选中态由组件自己维护。
+            -->
+            <!--
+              目录可能勾很多（一部合集就能拆出十几个），逐个平铺会把选择器
+              撑到十几行高、挤掉下面的设置项。折叠成一行 + 「+N」，
+              需要逐个确认时悬停即可看到完整列表。
+            -->
+            <ElTreeSelect
+              v-model="selectedPaths"
+              :props="treeProps"
+              :cache-data="treeCacheData"
+              node-key="path"
+              multiple
+              show-checkbox
+              filterable
+              clearable
+              collapse-tags
+              collapse-tags-tooltip
+              :max-collapse-tags="3"
+              lazy
+              :load="loadTreeNode as any"
+              placeholder="选择要同步的目录"
+              class="sync__tree-select"
+            />
+
+            <div class="sync__dir-actions">
+              <ElButton size="small" text :loading="treeLoading" @click="reloadTree">
+                刷新目录
+              </ElButton>
+              <span v-if="mirrorInfo" class="sync__mirror">
+                当前镜像：<code>{{ mirrorInfo }}</code>
+              </span>
+            </div>
+
+            <p class="sync__hint sync__hint--block">
+              目录树由 NAS 从最快的镜像代理抓取。可展开到子目录后勾选以减少同步量；
+              首次建议先只勾一个目录试跑一次。
+            </p>
+          </div>
+        </ElFormItem>
+
+        <ElFormItem label="strm 地址替换">
+          <div class="sync__strm">
+            <ElInput
+              v-model="form.strmFrom"
+              placeholder="被替换的内容，例如 http://xiaoya.host:5678/d"
+            />
+            <span class="sync__arrow">→</span>
+            <ElInput
+              v-model="form.strmTo"
+              placeholder="替换成的地址，例如 https://pan.example.com/d/xiaoya"
+            />
+          </div>
+          <p class="sync__hint sync__hint--block">
+            两项都填写才会替换；留空则按线上原文写入。替换后文件大小会变， 应用用
+            <code>文件名.线上大小.meta</code> 标记同步状态，不会因此重复下载。
+          </p>
+        </ElFormItem>
+
+        <ElFormItem label="同时更新 nfo">
+          <ElSwitch v-model="form.nfo" />
+          <span class="sync__hint">关闭后只同步 strm 与图片。</span>
+        </ElFormItem>
+
+        <ElFormItem label="并发数">
+          <ElInputNumber v-model="form.count" :min="limits.min" :max="limits.max" />
+          <span class="sync__hint"> 同时下载的文件数，压力大就调小。 </span>
+          <p v-if="capacity" class="sync__hint sync__hint--block">
+            <!--
+              16 是「这台设备适合用多少」的推荐值，不是上限：
+              上游脚本按网盘类型给 2/4/6 线程，本身没有上限概念，
+              这里也不该把推荐值说成封顶。
+            -->
+            推荐 <strong>{{ capacity.recommended }}</strong>（{{ capacity.reason }}）。
+            这是按设备性能算出的建议值，不是上限，可自行调高至 {{ limits.max }}。
+            <ElButton
+              v-if="form.count !== capacity.recommended"
+              link
+              type="primary"
+              @click="form.count = capacity.recommended"
+            >
+              用推荐值
+            </ElButton>
+          </p>
+        </ElFormItem>
+
+        <ElFormItem label="定时执行">
+          <div class="sync__schedule">
+            <!--
+              用「模式 + 时间」而不是日期面板：原生日期面板要求年月日时分
+              五项逐级选全，对「每天凌晨 3 点」这类需求是多余负担。
+              这里按模式只暴露必填字段，与定时器语义一致。
+            -->
+            <ElSelect v-model="schedule.mode" class="sync__schedule-mode">
+              <ElOption label="不启用定时" value="off" />
+              <ElOption label="每天" value="daily" />
+              <ElOption label="每周" value="weekly" />
+              <ElOption label="每月" value="monthly" />
+            </ElSelect>
+
+            <template v-if="schedule.mode !== 'off'">
+              <ElSelect
+                v-if="schedule.mode === 'weekly'"
+                v-model="schedule.day"
+                class="sync__schedule-day"
+                placeholder="星期"
+              >
+                <ElOption v-for="(name, i) in WEEK_NAMES" :key="i" :label="name" :value="i" />
+              </ElSelect>
+
+              <ElSelect
+                v-if="schedule.mode === 'monthly'"
+                v-model="schedule.day"
+                class="sync__schedule-day"
+                placeholder="日期"
+              >
+                <ElOption v-for="d in 31" :key="d" :label="`${d} 日`" :value="d" />
+              </ElSelect>
+
+              <ElTimePicker
+                v-model="scheduleTime"
+                format="HH:mm"
+                value-format="HH:mm"
+                placeholder="时间"
+                class="sync__schedule-time"
+              />
+            </template>
+          </div>
+          <p class="sync__hint sync__hint--block">
+            {{ scheduleAdvice }}
+          </p>
+        </ElFormItem>
+
+        <ElFormItem>
+          <ElButton type="primary" :loading="saving" @click="save"> 保存设置 </ElButton>
+          <ElButton :loading="starting" :disabled="state.running" @click="run"> 立即同步 </ElButton>
+        </ElFormItem>
+      </ElForm>
+    </GlassPanel>
+
+    <GlassPanel title="同步状态" description="进度与最近一次结果">
+      <template #header>
+        <ElButton size="small" :loading="loading" @click="loadState"> 刷新 </ElButton>
+      </template>
+
+      <ElDescriptions :column="2" size="small" border>
+        <ElDescriptionsItem label="状态">
+          <ElTag :type="statusType" effect="light" size="small">
+            {{ statusText }}
+          </ElTag>
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="进度">
+          {{ state.done }} / {{ state.total || '—' }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="已更新">
+          {{ state.downloaded }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="已跳过">
+          {{ state.skipped }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="失败">
+          {{ state.failed }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="说明">
+          {{ state.message || '—' }}
+        </ElDescriptionsItem>
+      </ElDescriptions>
+
+      <ElProgress
+        v-if="state.running && state.total > 0"
+        :percentage="Math.floor((state.done / state.total) * 100)"
+        :stroke-width="8"
+        style="margin-top: 16px"
+      />
+
+      <!--
+        日志不再在这里看：同步的运行日志与应用生命周期日志统一进
+        「应用日志」菜单，一个地方就能看到同步、容器、后端的全部输出。
+        这里只保留状态与进度，并把入口指过去。
+      -->
+      <p class="sync__log-entry">
+        运行日志见
+        <ElLink type="primary" :underline="false" @click="goAppLog"> 应用日志 </ElLink>
+      </p>
+    </GlassPanel>
+  </div>
+</template>
+
 <style lang="scss" scoped>
   // ElFormItem 内容区本身是 flex + align-items:center，只需补元素间距
   :deep(.el-form-item__content) {
@@ -802,19 +823,10 @@
       color: var(--el-text-color-secondary);
     }
 
-    &__logs {
-      max-height: 34vh;
-      padding: 12px;
-      margin: 16px 0 0;
-      overflow: auto;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    &__log-entry {
+      margin: 12px 0 0;
       font-size: 12px;
-      line-height: 1.7;
-      color: #e2e8f0;
-      word-break: break-all;
-      white-space: pre-wrap;
-      background: rgb(15 23 42 / 88%);
-      border-radius: 10px;
+      color: var(--el-text-color-secondary);
     }
   }
 </style>

@@ -159,6 +159,28 @@ function validateSchedule(raw) {
 export function writeSyncConfig(input) {
   const next = { ...readSyncConfig() }
 
+  /*
+   * 先处理目录、再判断 enabled。
+   *
+   * 面板保存时会同时提交两者；若先判断 enabled，拿到的还是上一份的
+   * 空目录，用户第一次勾选目录并开启就会被「尚未选择要同步的目录」
+   * 挡回去（实测踩到）。这个顺序是有意为之，不要调换。
+   */
+  if (input?.paths !== undefined) {
+    if (!Array.isArray(input.paths)) throw badRequest('paths 必须是数组', '请重新选择要同步的目录')
+    // 目录树允许选到任意层级（例如「每日更新/电影」），不能只认顶层目录。
+    // 这里只做「相对路径 + 不含 ..」的安全校验，是否存在交给抓取时判断。
+    const invalid = input.paths.filter((p) => {
+      if (typeof p !== 'string' || p === '') return true
+      if (p.startsWith('/') || p.includes('..')) return true
+      return p.split('/').length > 4
+    })
+    if (invalid.length > 0) {
+      throw badRequest(`目录路径不合法：${invalid.join('、')}`, '请通过目录树重新选择')
+    }
+    next.paths = [...new Set(input.paths)]
+  }
+
   if (input?.enabled !== undefined) {
     // 开启同步前必须已经有可写入的元数据目录：
     // 否则定时器每轮触发都会因「尚未配置元数据目录」失败，
@@ -182,21 +204,6 @@ export function writeSyncConfig(input) {
       )
     }
     next.enabled = input.enabled === true
-  }
-
-  if (input?.paths !== undefined) {
-    if (!Array.isArray(input.paths)) throw badRequest('paths 必须是数组', '请重新选择要同步的目录')
-    // 目录树允许选到任意层级（例如「每日更新/电影」），不能只认顶层目录。
-    // 这里只做「相对路径 + 不含 ..」的安全校验，是否存在交给抓取时判断。
-    const invalid = input.paths.filter((p) => {
-      if (typeof p !== 'string' || p === '') return true
-      if (p.startsWith('/') || p.includes('..')) return true
-      return p.split('/').length > 4
-    })
-    if (invalid.length > 0) {
-      throw badRequest(`目录路径不合法：${invalid.join('、')}`, '请通过目录树重新选择')
-    }
-    next.paths = [...new Set(input.paths)]
   }
 
   if (input?.strmFrom !== undefined) next.strmFrom = String(input.strmFrom).trim()

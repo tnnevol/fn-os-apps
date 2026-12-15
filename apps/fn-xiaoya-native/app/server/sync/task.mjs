@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { badRequest, conflict, notFound } from '../http/respond.mjs'
+import { appendAppLog } from '../logs/app-log.mjs'
 import { stateDir } from '../paths.mjs'
 import { resolveMediaDir } from '../trim/media-dir.mjs'
 import {
@@ -80,6 +81,8 @@ function log(line) {
   const state = readSyncState()
   const logs = [...state.logs, `[${new Date().toISOString().slice(11, 19)}] ${line}`]
   writeState({ logs: logs.slice(-LOG_LIMIT) })
+  // 同步日志统一进「应用日志」，用户不必再回同步页对时间线
+  appendAppLog(line, 'sync')
 }
 
 /** 是否有同步任务在跑。 */

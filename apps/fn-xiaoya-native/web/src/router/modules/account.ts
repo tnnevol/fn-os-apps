@@ -1,26 +1,17 @@
 import { AppRouteRecord } from '@/types/router'
 
-/** 账号配置：网盘授权与强制登录密码。 */
+/**
+ * 网盘授权。
+ *
+ * 平铺为一级菜单：访问控制已并入「设置」，账号这一组只剩一个页面，
+ * 再保留可折叠父菜单只会让用户多点一次才能进入。
+ */
 export const accountRoutes: AppRouteRecord = {
-  name: 'Account',
-  path: '/account',
-  component: '/index/index',
+  name: 'AccountPan',
+  path: '/account/pan',
+  component: '/account/pan',
   meta: {
-    title: 'menus.account.title',
-    icon: 'ri:user-settings-line'
-  },
-  children: [
-    {
-      path: 'pan',
-      name: 'AccountPan',
-      component: '/account/pan',
-      meta: { title: 'menus.account.pan', icon: 'ri:cloud-line' }
-    },
-    {
-      path: 'access',
-      name: 'AccountAccess',
-      component: '/account/access',
-      meta: { title: 'menus.account.access', icon: 'ri:lock-password-line' }
-    }
-  ]
+    title: 'menus.account.pan',
+    icon: 'ri:cloud-line'
+  }
 }

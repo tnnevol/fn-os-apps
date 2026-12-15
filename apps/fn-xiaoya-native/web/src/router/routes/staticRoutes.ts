@@ -20,6 +20,19 @@ export const staticRoutes: AppRouteRecordRaw[] = [
   // },
   // 本应用没有账号体系：身份由飞牛统一网关（生产）或后端开发身份（开发）提供，
   // 因此不注册 login / register / forget-password 三条路由。
+  /*
+   * 旧路径重定向。
+   *
+   * 菜单平铺后父路径（/account、/metadata、/settings）不再有对应页面，
+   * 访问控制并入设置、任务并入元数据包，旧书签与外部链接要能落到新页。
+   * 放在通配 404 之前，否则会先被 404 捕获。
+   */
+  { path: '/', redirect: '/dashboard/console', meta: { isHideTab: true } },
+  { path: '/account', redirect: '/account/pan', meta: { isHideTab: true } },
+  { path: '/metadata', redirect: '/metadata/packages', meta: { isHideTab: true } },
+  { path: '/metadata/tasks', redirect: '/metadata/packages', meta: { isHideTab: true } },
+  { path: '/account/access', redirect: '/settings/general', meta: { isHideTab: true } },
+  { path: '/settings', redirect: '/settings/general', meta: { isHideTab: true } },
   {
     path: '/403',
     name: 'Exception403',

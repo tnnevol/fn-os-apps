@@ -4,138 +4,10 @@
   回答四个问题：小雅在不在跑、账号配好没有、有没有任务在跑、磁盘够不够。
   这四件事恰好是脚本时代每次都要回终端重新跑一遍菜单才能确认的信息。
 -->
-<template>
-  <div class="console">
-    <!-- 运行环境提示：Docker 不可用时后续所有操作都会失败，必须先说清楚 -->
-    <ElAlert
-      v-if="health && !health.docker.available"
-      type="error"
-      show-icon
-      :closable="false"
-      title="Docker 服务不可用"
-      :description="`${health.docker.reason || '未知原因'}。小雅容器需要 Docker，请先在飞牛中启动 Docker 服务。`"
-      class="console__alert"
-    />
-
-    <ElAlert
-      v-if="health && !health.configured"
-      type="warning"
-      show-icon
-      :closable="false"
-      title="尚未完成账号授权"
-      description="小雅需要阿里云盘令牌才能工作。请到「账号配置 → 网盘授权」完成扫码或粘贴令牌。"
-      class="console__alert"
-    />
-
-    <ElRow :gutter="20">
-      <ElCol :xs="24" :sm="12" :lg="6">
-        <GlassPanel title="小雅服务">
-          <div class="metric">
-            <span class="metric__value">{{ alistRunning ? '运行中' : '已停止' }}</span>
-            <ElTag :type="alistRunning ? 'success' : 'info'" effect="light" size="small">
-              {{ alist?.statusText || '未创建' }}
-            </ElTag>
-          </div>
-          <p class="metric__hint">镜像 {{ alist?.image || alistImage || '—' }}</p>
-          <!--
-            概览页只做「看得见 + 跳得过去」：启停、更新这类操作会改变
-            容器状态，需要看到日志和即时反馈，放在这里容易误点，
-            也无法展示启动失败的原因。统一到「小雅服务」页操作。
-          -->
-          <ElButton size="small" @click="go('/service/alist')">
-            {{ alistRunning ? '查看服务' : '去启动' }}
-          </ElButton>
-        </GlassPanel>
-      </ElCol>
-
-      <ElCol :xs="24" :sm="12" :lg="6">
-        <GlassPanel title="账号授权">
-          <div class="metric">
-            <span class="metric__value">{{ health?.configured ? '已配置' : '未配置' }}</span>
-            <ElTag :type="health?.configured ? 'success' : 'warning'" effect="light" size="small">
-              {{ configuredCount }} 项
-            </ElTag>
-          </div>
-          <p class="metric__hint">阿里云盘令牌与网盘 Cookie</p>
-          <ElButton size="small" @click="go('/account/pan')">去配置</ElButton>
-        </GlassPanel>
-      </ElCol>
-
-      <ElCol :xs="24" :sm="12" :lg="6">
-        <GlassPanel title="元数据任务">
-          <div class="metric">
-            <span class="metric__value">{{
-              runningTask ? `${runningTask.progress}%` : '空闲'
-            }}</span>
-            <ElTag v-if="runningTask" type="primary" effect="light" size="small">
-              {{ runningTask.label }}
-            </ElTag>
-          </div>
-          <p class="metric__hint">{{
-            runningTask ? runningTask.message : '当前没有运行中的任务'
-          }}</p>
-          <ElButton size="small" @click="go('/metadata/tasks')">查看任务</ElButton>
-        </GlassPanel>
-      </ElCol>
-
-      <ElCol :xs="24" :sm="12" :lg="6">
-        <GlassPanel title="存储空间">
-          <div class="metric">
-            <span class="metric__value">{{
-              capacity?.free !== undefined ? formatBytes(capacity.free) : '—'
-            }}</span>
-            <ElTag
-              v-if="capacity?.free !== undefined && capacity.recommendedFreeBytes"
-              :type="capacity.free >= capacity.recommendedFreeBytes ? 'success' : 'warning'"
-              effect="light"
-              size="small"
-            >
-              可用
-            </ElTag>
-          </div>
-          <p class="metric__hint"
-            >总容量 {{ capacity?.total !== undefined ? formatBytes(capacity.total) : '—' }}</p
-          >
-          <ElButton size="small" @click="refreshAll">刷新</ElButton>
-        </GlassPanel>
-      </ElCol>
-    </ElRow>
-
-    <GlassPanel
-      title="元数据包"
-      description="本地已下载与已解压状态，进入「元数据」页可执行下载与解压"
-    >
-      <ElTable :data="packages" size="small" :show-overflow-tooltip="true">
-        <ElTableColumn prop="label" label="元数据包" min-width="140" />
-        <ElTableColumn prop="name" label="文件" min-width="130" />
-        <ElTableColumn label="本地大小" min-width="110">
-          <template #default="{ row }">{{
-            row.size > 0 ? formatBytes(row.size) : '未下载'
-          }}</template>
-        </ElTableColumn>
-        <ElTableColumn label="状态" min-width="120">
-          <template #default="{ row }">
-            <ElTag v-if="row.incomplete" type="warning" effect="light" size="small"
-              >下载不完整</ElTag
-            >
-            <ElTag v-else-if="row.extracted" type="success" effect="light" size="small"
-              >已解压</ElTag
-            >
-            <ElTag v-else-if="row.downloaded" type="primary" effect="light" size="small"
-              >已下载</ElTag
-            >
-            <ElTag v-else type="info" effect="light" size="small">未下载</ElTag>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-    </GlassPanel>
-  </div>
-</template>
 
 <script setup lang="ts">
   import { onMounted, ref } from 'vue'
   import { useRouter } from 'vue-router'
-  import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import {
     fetchAlistImage,
@@ -247,16 +119,139 @@
     run: refreshAll,
     defaultInterval: 10_000
   })
-  const refreshInterval = auto.interval
-  const manualLoading = auto.manualLoading
-  const refreshOptions = auto.options
-  const doRefresh = auto.refresh
-
   onMounted(() => {
     // 首次加载用 start（会显示 loading），之后由定时器静默刷新
     void auto.start()
   })
 </script>
+
+<template>
+  <div class="console">
+    <!-- 运行环境提示：Docker 不可用时后续所有操作都会失败，必须先说清楚 -->
+    <ElAlert
+      v-if="health && !health.docker.available"
+      type="error"
+      show-icon
+      :closable="false"
+      title="Docker 服务不可用"
+      :description="`${health.docker.reason || '未知原因'}。小雅容器需要 Docker，请先在飞牛中启动 Docker 服务。`"
+      class="console__alert"
+    />
+
+    <ElAlert
+      v-if="health && !health.configured"
+      type="warning"
+      show-icon
+      :closable="false"
+      title="尚未完成账号授权"
+      description="小雅需要阿里云盘令牌才能工作。请到「账号配置 → 网盘授权」完成扫码或粘贴令牌。"
+      class="console__alert"
+    />
+
+    <ElRow :gutter="20">
+      <ElCol :xs="24" :sm="12" :lg="6">
+        <GlassPanel title="小雅服务">
+          <div class="metric">
+            <span class="metric__value">{{ alistRunning ? '运行中' : '已停止' }}</span>
+            <ElTag :type="alistRunning ? 'success' : 'info'" effect="light" size="small">
+              {{ alist?.statusText || '未创建' }}
+            </ElTag>
+          </div>
+          <p class="metric__hint"> 镜像 {{ alist?.image || alistImage || '—' }} </p>
+          <!--
+            概览页只做「看得见 + 跳得过去」：启停、更新这类操作会改变
+            容器状态，需要看到日志和即时反馈，放在这里容易误点，
+            也无法展示启动失败的原因。统一到「小雅服务」页操作。
+          -->
+          <ElButton size="small" @click="go('/service/alist')">
+            {{ alistRunning ? '查看服务' : '去启动' }}
+          </ElButton>
+        </GlassPanel>
+      </ElCol>
+
+      <ElCol :xs="24" :sm="12" :lg="6">
+        <GlassPanel title="账号授权">
+          <div class="metric">
+            <span class="metric__value">{{ health?.configured ? '已配置' : '未配置' }}</span>
+            <ElTag :type="health?.configured ? 'success' : 'warning'" effect="light" size="small">
+              {{ configuredCount }} 项
+            </ElTag>
+          </div>
+          <p class="metric__hint"> 阿里云盘令牌与网盘 Cookie </p>
+          <ElButton size="small" @click="go('/account/pan')"> 去配置 </ElButton>
+        </GlassPanel>
+      </ElCol>
+
+      <ElCol :xs="24" :sm="12" :lg="6">
+        <GlassPanel title="元数据任务">
+          <div class="metric">
+            <span class="metric__value">{{
+              runningTask ? `${runningTask.progress}%` : '空闲'
+            }}</span>
+            <ElTag v-if="runningTask" type="primary" effect="light" size="small">
+              {{ runningTask.label }}
+            </ElTag>
+          </div>
+          <p class="metric__hint">
+            {{ runningTask ? runningTask.message : '当前没有运行中的任务' }}
+          </p>
+          <ElButton size="small" @click="go('/metadata/packages')"> 查看任务 </ElButton>
+        </GlassPanel>
+      </ElCol>
+
+      <ElCol :xs="24" :sm="12" :lg="6">
+        <GlassPanel title="存储空间">
+          <div class="metric">
+            <span class="metric__value">{{
+              capacity?.free !== undefined ? formatBytes(capacity.free) : '—'
+            }}</span>
+            <ElTag
+              v-if="capacity?.free !== undefined && capacity.recommendedFreeBytes"
+              :type="capacity.free >= capacity.recommendedFreeBytes ? 'success' : 'warning'"
+              effect="light"
+              size="small"
+            >
+              可用
+            </ElTag>
+          </div>
+          <p class="metric__hint">
+            总容量 {{ capacity?.total !== undefined ? formatBytes(capacity.total) : '—' }}
+          </p>
+          <ElButton size="small" @click="refreshAll"> 刷新 </ElButton>
+        </GlassPanel>
+      </ElCol>
+    </ElRow>
+
+    <GlassPanel
+      title="元数据包"
+      description="本地已下载与已解压状态，进入「元数据」页可执行下载与解压"
+    >
+      <ElTable :data="packages" size="small" :show-overflow-tooltip="true">
+        <ElTableColumn prop="label" label="元数据包" min-width="140" />
+        <ElTableColumn prop="name" label="文件" min-width="130" />
+        <ElTableColumn label="本地大小" min-width="110">
+          <template #default="{ row }">
+            {{ row.size > 0 ? formatBytes(row.size) : '未下载' }}
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" min-width="120">
+          <template #default="{ row }">
+            <ElTag v-if="row.incomplete" type="warning" effect="light" size="small">
+              下载不完整
+            </ElTag>
+            <ElTag v-else-if="row.extracted" type="success" effect="light" size="small">
+              已解压
+            </ElTag>
+            <ElTag v-else-if="row.downloaded" type="primary" effect="light" size="small">
+              已下载
+            </ElTag>
+            <ElTag v-else type="info" effect="light" size="small"> 未下载 </ElTag>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </GlassPanel>
+  </div>
+</template>
 
 <style lang="scss" scoped>
   .console {

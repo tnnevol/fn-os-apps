@@ -1,99 +1,12 @@
 <!--
-  元数据任务页。
+  元数据任务（嵌入「元数据」页最底部）。
 
   脚本时代任务是在前台跑的：终端一关或 Ctrl+C，进度和错误全部丢失。
   这里把任务状态、阶段、速度与日志摊开，并且刷新页面不会中断任务。
+
+  原来独立成「任务」菜单，现在跟随元数据包页：下载/解压的结果就在
+  任务区，拆成两个菜单会让用户在两页之间来回确认。
 -->
-<template>
-  <div class="tasks">
-    <GlassPanel title="任务列表" description="同一时间只运行一个任务，刷新页面不影响执行">
-      <template #header>
-        <ElButton size="small" :loading="manualLoading" @click="doRefresh">刷新</ElButton>
-      </template>
-
-      <ElEmpty v-if="tasks.length === 0" description="还没有任务记录" />
-
-      <ElTable v-else :data="tasks" size="small" row-key="id" @row-click="openDetail">
-        <ElTableColumn prop="label" label="元数据包" min-width="130" />
-        <ElTableColumn label="类型" width="110">
-          <template #default="{ row }">{{ typeLabel(row.type) }}</template>
-        </ElTableColumn>
-        <ElTableColumn label="状态" width="120">
-          <template #default="{ row }">
-            <ElTag :type="tagType(row.status)" effect="light" size="small">{{
-              statusLabel(row.status)
-            }}</ElTag>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="进度" min-width="180">
-          <template #default="{ row }">
-            <ElProgress
-              :percentage="row.progress"
-              :status="
-                row.status === 'failed'
-                  ? 'exception'
-                  : row.status === 'succeeded'
-                    ? 'success'
-                    : undefined
-              "
-              :stroke-width="8"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="阶段" min-width="150">
-          <template #default="{ row }">{{ row.message }}</template>
-        </ElTableColumn>
-        <ElTableColumn label="创建时间" width="170">
-          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-        </ElTableColumn>
-        <ElTableColumn label="操作" width="150" fixed="right">
-          <template #default="{ row }">
-            <ElButton
-              v-if="row.status === 'running' || row.status === 'pending'"
-              size="small"
-              type="danger"
-              plain
-              @click.stop="cancel(asTask(row))"
-            >
-              取消
-            </ElButton>
-            <ElButton size="small" @click.stop="openDetail(asTask(row))">日志</ElButton>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-    </GlassPanel>
-
-    <ElDrawer
-      v-model="drawer"
-      :title="detail ? `任务日志 — ${detail.label}` : '任务日志'"
-      size="560px"
-      :append-to-body="true"
-    >
-      <template v-if="detail">
-        <ElDescriptions :column="1" size="small" border>
-          <ElDescriptionsItem label="状态">
-            <ElTag :type="tagType(detail.status)" effect="light" size="small">{{
-              statusLabel(detail.status)
-            }}</ElTag>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="阶段">{{ detail.stage }}</ElDescriptionsItem>
-          <ElDescriptionsItem label="进度">{{ detail.progress }}%</ElDescriptionsItem>
-          <ElDescriptionsItem v-if="detail.totalBytes > 0" label="已传输">
-            {{ formatBytes(detail.downloadedBytes) }} / {{ formatBytes(detail.totalBytes) }}
-          </ElDescriptionsItem>
-          <ElDescriptionsItem v-if="detail.speed > 0" label="速度">
-            {{ formatBytes(detail.speed) }}/s
-          </ElDescriptionsItem>
-          <ElDescriptionsItem v-if="detail.dirs.length > 0" label="目录">
-            {{ detail.dirs.join('、') }}
-          </ElDescriptionsItem>
-        </ElDescriptions>
-
-        <pre class="tasks__logs">{{ logText }}</pre>
-      </template>
-    </ElDrawer>
-  </div>
-</template>
 
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue'
@@ -102,7 +15,7 @@
   import { cancelTask, fetchTask, fetchTasks, type MetadataTask } from '@/api/xiaoya'
   import { useAutoRefresh } from '@/composables/useAutoRefresh'
 
-  defineOptions({ name: 'MetadataTasks' })
+  defineOptions({ name: 'TasksPanel' })
 
   const tasks = ref<MetadataTask[]>([])
 
@@ -182,10 +95,8 @@
   }
 
   const auto = useAutoRefresh({ storageKey: 'fn-xiaoya:tasks-refresh', run: load })
-  // 解构到顶层：ref 挂在普通对象上时，模板不会自动解包（v-model 会失效）
-  const refreshInterval = auto.interval
+  // 解构到顶层：ref 挂在普通对象上时，模板不会自动解包
   const manualLoading = auto.manualLoading
-  const refreshOptions = auto.options
   const doRefresh = auto.refresh
 
   async function refreshDetail(id: string) {
@@ -211,6 +122,105 @@
 
   // onUnmounted 的时间清理由 composable 负责
 </script>
+
+<template>
+  <div class="tasks">
+    <GlassPanel title="任务列表" description="同一时间只运行一个任务，刷新页面不影响执行">
+      <template #header>
+        <ElButton size="small" :loading="manualLoading" @click="doRefresh"> 刷新 </ElButton>
+      </template>
+
+      <ElEmpty v-if="tasks.length === 0" description="还没有任务记录" />
+
+      <ElTable v-else :data="tasks" size="small" row-key="id" @row-click="openDetail">
+        <ElTableColumn prop="label" label="元数据包" min-width="130" />
+        <ElTableColumn label="类型" width="110">
+          <template #default="{ row }">
+            {{ typeLabel(row.type) }}
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" width="120">
+          <template #default="{ row }">
+            <ElTag :type="tagType(row.status)" effect="light" size="small">
+              {{ statusLabel(row.status) }}
+            </ElTag>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="进度" min-width="180">
+          <template #default="{ row }">
+            <ElProgress
+              :percentage="row.progress"
+              :status="
+                row.status === 'failed'
+                  ? 'exception'
+                  : row.status === 'succeeded'
+                    ? 'success'
+                    : undefined
+              "
+              :stroke-width="8"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="阶段" min-width="150">
+          <template #default="{ row }">
+            {{ row.message }}
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="创建时间" width="170">
+          <template #default="{ row }">
+            {{ formatTime(row.createdAt) }}
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <ElButton
+              v-if="row.status === 'running' || row.status === 'pending'"
+              size="small"
+              type="danger"
+              plain
+              @click.stop="cancel(asTask(row))"
+            >
+              取消
+            </ElButton>
+            <ElButton size="small" @click.stop="openDetail(asTask(row))"> 日志 </ElButton>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </GlassPanel>
+
+    <ElDrawer
+      v-model="drawer"
+      :title="detail ? `任务日志 — ${detail.label}` : '任务日志'"
+      size="560px"
+      :append-to-body="true"
+    >
+      <template v-if="detail">
+        <ElDescriptions :column="1" size="small" border>
+          <ElDescriptionsItem label="状态">
+            <ElTag :type="tagType(detail.status)" effect="light" size="small">
+              {{ statusLabel(detail.status) }}
+            </ElTag>
+          </ElDescriptionsItem>
+          <ElDescriptionsItem label="阶段">
+            {{ detail.stage }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem label="进度"> {{ detail.progress }}% </ElDescriptionsItem>
+          <ElDescriptionsItem v-if="detail.totalBytes > 0" label="已传输">
+            {{ formatBytes(detail.downloadedBytes) }} / {{ formatBytes(detail.totalBytes) }}
+          </ElDescriptionsItem>
+          <ElDescriptionsItem v-if="detail.speed > 0" label="速度">
+            {{ formatBytes(detail.speed) }}/s
+          </ElDescriptionsItem>
+          <ElDescriptionsItem v-if="detail.dirs.length > 0" label="目录">
+            {{ detail.dirs.join('、') }}
+          </ElDescriptionsItem>
+        </ElDescriptions>
+
+        <pre class="tasks__logs">{{ logText }}</pre>
+      </template>
+    </ElDrawer>
+  </div>
+</template>
 
 <style lang="scss" scoped>
   .tasks {

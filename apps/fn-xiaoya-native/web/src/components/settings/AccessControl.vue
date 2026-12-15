@@ -1,89 +1,13 @@
 <!--
-  访问控制页。
+  访问控制（嵌入「设置」页）。
 
   对应脚本里的「强制登入」与「115 回收站密码」。
   开关用开关控件而不是让用户手写配置文件，避免出现
   「密码填了但开关没开」这类只有读脚本才能理解的组合问题。
+
+  原来是独立菜单，现在并入设置：这几项同属「这台应用怎么被访问」，
+  单独占一个菜单不值当。
 -->
-<template>
-  <div class="access">
-    <GlassPanel
-      title="强制登录"
-      description="开启后访问需要密码，用户名固定 dav。公网暴露必须开。"
-    >
-      <ElForm label-width="140px" label-position="left">
-        <ElFormItem label="强制登录">
-          <ElSwitch v-model="switches.forceLogin" @change="saveSwitch('forceLogin')" />
-
-        </ElFormItem>
-
-        <ElFormItem label="访问密码">
-            <ElInput
-            v-model="password"
-            type="password"
-            show-password
-            clearable
-            placeholder="留空表示不修改当前密码"
-            class="access__pwd-input"
-          />
-          <ElButton type="primary" :loading="saving" @click="savePassword">
-            保存密码
-          </ElButton>
-        </ElFormItem>
-
-        <ElFormItem label="当前状态">
-          <span v-if="config.secrets.guestPassword?.configured" class="access__masked">
-            {{ config.secrets.guestPassword.masked }}
-          </span>
-          <ElTag v-else type="info" size="small">未设置密码</ElTag>
-        </ElFormItem>
-      </ElForm>
-    </GlassPanel>
-
-    <GlassPanel
-      title="115 回收站密码"
-      description="115 Cleaner 清理回收站时使用，与网盘登录密码不同。"
-    >
-      <ElForm label-width="140px" label-position="left">
-        <ElFormItem label="回收站密码">
-            <ElInput
-            v-model="recyclePassword"
-            type="password"
-            show-password
-            clearable
-            placeholder="留空表示不修改"
-            class="access__pwd-input"
-          />
-          <ElButton type="primary" :loading="savingRecycle" @click="saveRecycle">
-            保存
-          </ElButton>
-        </ElFormItem>
-        <ElFormItem label="当前状态">
-          <span v-if="config.secrets.recyclePassword?.configured" class="access__masked">
-            {{ config.secrets.recyclePassword.masked }}
-          </span>
-          <ElTag v-else type="info" size="small">未设置</ElTag>
-        </ElFormItem>
-      </ElForm>
-    </GlassPanel>
-
-    <GlassPanel
-      title="链接签名"
-      description="关闭签名后拿到直链就能下载，公网不建议关。"
-    >
-      <ElForm label-width="140px" label-position="left">
-        <ElFormItem label="关闭签名">
-          <ElSwitch v-model="switches.noSign" @change="saveSwitch('noSign')" />
-
-        </ElFormItem>
-        <ElFormItem label="阿里转存 115">
-            <ElSwitch v-model="switches.ali2115" @change="saveSwitch('ali2115')" />
-          <span class="access__hint">需先在网盘授权页配好转存目录 ID。</span>
-        </ElFormItem>
-      </ElForm>
-    </GlassPanel>
-  </div>
-</template>
 
 <script setup lang="ts">
   import { onMounted, reactive, ref } from 'vue'
@@ -92,7 +16,7 @@
   import { loadAll } from '@/utils/loadAll'
   import { fetchConfig, saveConfig, type ConfigState } from '@/api/xiaoya'
 
-  defineOptions({ name: 'AccountAccess' })
+  defineOptions({ name: 'AccessControl' })
 
   const config = ref<ConfigState>({ values: {}, secrets: {}, switches: {} })
   const switches = reactive({ forceLogin: false, noSign: false, ali2115: false })
@@ -157,6 +81,74 @@
   onMounted(load)
 </script>
 
+<template>
+  <div class="access">
+    <GlassPanel title="强制登录" description="开启后访问需要密码，用户名固定 dav。公网暴露必须开。">
+      <ElForm label-width="140px" label-position="left">
+        <ElFormItem label="强制登录">
+          <ElSwitch v-model="switches.forceLogin" @change="saveSwitch('forceLogin')" />
+        </ElFormItem>
+
+        <ElFormItem label="访问密码">
+          <ElInput
+            v-model="password"
+            type="password"
+            show-password
+            clearable
+            placeholder="留空表示不修改当前密码"
+            class="access__pwd-input"
+          />
+          <ElButton type="primary" :loading="saving" @click="savePassword"> 保存密码 </ElButton>
+        </ElFormItem>
+
+        <ElFormItem label="当前状态">
+          <span v-if="config.secrets.guestPassword?.configured" class="access__masked">
+            {{ config.secrets.guestPassword.masked }}
+          </span>
+          <ElTag v-else type="info" size="small"> 未设置密码 </ElTag>
+        </ElFormItem>
+      </ElForm>
+    </GlassPanel>
+
+    <GlassPanel
+      title="115 回收站密码"
+      description="115 Cleaner 清理回收站时使用，与网盘登录密码不同。"
+    >
+      <ElForm label-width="140px" label-position="left">
+        <ElFormItem label="回收站密码">
+          <ElInput
+            v-model="recyclePassword"
+            type="password"
+            show-password
+            clearable
+            placeholder="留空表示不修改"
+            class="access__pwd-input"
+          />
+          <ElButton type="primary" :loading="savingRecycle" @click="saveRecycle"> 保存 </ElButton>
+        </ElFormItem>
+        <ElFormItem label="当前状态">
+          <span v-if="config.secrets.recyclePassword?.configured" class="access__masked">
+            {{ config.secrets.recyclePassword.masked }}
+          </span>
+          <ElTag v-else type="info" size="small"> 未设置 </ElTag>
+        </ElFormItem>
+      </ElForm>
+    </GlassPanel>
+
+    <GlassPanel title="链接签名" description="关闭签名后拿到直链就能下载，公网不建议关。">
+      <ElForm label-width="140px" label-position="left">
+        <ElFormItem label="关闭签名">
+          <ElSwitch v-model="switches.noSign" @change="saveSwitch('noSign')" />
+        </ElFormItem>
+        <ElFormItem label="阿里转存 115">
+          <ElSwitch v-model="switches.ali2115" @change="saveSwitch('ali2115')" />
+          <span class="access__hint">需先在网盘授权页配好转存目录 ID。</span>
+        </ElFormItem>
+      </ElForm>
+    </GlassPanel>
+  </div>
+</template>
+
 <style lang="scss" scoped>
   // ElFormItem 内容区本身是 flex + align-items:center，只需补元素间距
   :deep(.el-form-item__content) {
@@ -164,7 +156,7 @@
   }
 
   .access {
-    // 卡片间统一 20px 间距：由容器控制，不依赖 GlassPanel 的相邻兄弟选择器
+    // 作为设置页的一段渲染：卡片间距与设置页其它面板保持一致
     display: flex;
     flex-direction: column;
     gap: 20px;
