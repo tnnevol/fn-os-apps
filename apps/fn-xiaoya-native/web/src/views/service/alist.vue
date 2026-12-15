@@ -10,7 +10,7 @@
   <div class="alist">
     <GlassPanel title="运行状态" description="容器由本应用的固定 Compose 项目管理">
       <template #header>
-        <ElButton size="small" :loading="loading" @click="load">刷新</ElButton>
+        <ElButton size="small" :loading="loading" @click="load()">刷新</ElButton>
       </template>
 
       <ElDescriptions :column="2" size="small" border>
@@ -77,7 +77,6 @@
     <GlassPanel title="容器日志" description="只读取最近 200 行，避免大日志拖慢页面">
       <template #header>
         <div class="alist__log-controls">
-          <span class="alist__log-label">自动刷新</span>
           <ElSelect v-model="autoRefresh" size="small" class="alist__interval">
             <ElOption
               v-for="opt in REFRESH_OPTIONS"
@@ -86,7 +85,7 @@
               :value="opt.value"
             />
           </ElSelect>
-          <ElButton size="small" :loading="logsLoading" @click="loadLogs">刷新日志</ElButton>
+          <ElButton size="small" :loading="logsLoading" @click="loadLogs()">刷新日志</ElButton>
         </div>
       </template>
       <pre class="alist__logs">{{ logDisplay }}</pre>
@@ -199,15 +198,21 @@
   const autoRefresh = ref<number>(initialInterval())
   let logTimer: ReturnType<typeof setInterval> | undefined
 
-  async function load() {
-    loading.value = true
+  /**
+   * 拉取容器状态与镜像信息。
+   *
+   * @param silent 定时刷新时为真：不改按钮 loading。
+   *   否则每 10 秒右上角「刷新」都会闪一下，用户会误以为自己在点它。
+   */
+  async function load(silent = false) {
+    if (!silent) loading.value = true
     try {
       // Docker 未就绪时状态接口会失败；不能因此让整页报错
       const [statusRes, imageRes] = await loadAll([fetchAlistStatus(), fetchAlistImage()])
       if (statusRes.data) status.value = statusRes.data.data
       if (imageRes.data) image.value = imageRes.data.data.image
     } finally {
-      loading.value = false
+      if (!silent) loading.value = false
     }
   }
 
@@ -227,8 +232,20 @@
     return '（暂无日志，容器可能尚未创建）'
   })
 
-  async function loadLogs() {
-    logsLoading.value = true
+  /** 日志请求进行中标记；与按钮 loading 分开，静默刷新也要防重入。 */
+  let logsInFlight = false
+
+  /**
+   * 拉取容器日志。
+   *
+   * @param silent 定时刷新时为真：不改按钮 loading。
+   *   定时器每 5 秒触发一次，若每次都点亮「刷新日志」，
+   *   按钮会持续闪烁，看起来像一直在被点击。
+   */
+  async function loadLogs(silent = false) {
+    if (logsInFlight) return
+    logsInFlight = true
+    if (!silent) logsLoading.value = true
     try {
       const res = await fetchAlistLogs(200)
       logs.value = res.data.logs ?? ''
@@ -242,7 +259,8 @@
       const message = error instanceof Error ? error.message : String(error)
       logs.value = `（无法读取日志：${message}）`
     } finally {
-      logsLoading.value = false
+      logsInFlight = false
+      if (!silent) logsLoading.value = false
     }
   }
 
@@ -271,8 +289,8 @@
     }
     if (autoRefresh.value > 0) {
       logTimer = setInterval(() => {
-        // 上一次还没回来就跳过，避免慢请求堆积
-        if (!logsLoading.value) void loadLogs()
+        // 静默刷新：不动按钮 loading；防重入在 loadLogs 内部
+        void loadLogs(true)
       }, autoRefresh.value)
     }
   }
@@ -283,13 +301,13 @@
     localStorage.setItem(AUTO_REFRESH_KEY, String(value))
     restartLogTimer()
     // 刚从「不刷新」切到有间隔时，先取一次让用户马上看到新内容
-    if (autoRefresh.value > 0) void loadLogs()
+    if (autoRefresh.value > 0) void loadLogs(true)
   })
 
   // 容器状态也用同一套自动刷新机制，间隔同样可选
   const stateAuto = useAutoRefresh({
     storageKey: 'fn-xiaoya:alist-state-refresh',
-    run: load,
+    run: () => load(true),
     defaultInterval: 10_000
   })
   onMounted(async () => {
@@ -323,11 +341,6 @@
       display: flex;
       gap: 8px;
       align-items: center;
-    }
-
-    &__log-label {
-      font-size: 12px;
-      color: var(--el-text-color-secondary);
     }
 
     &__interval {
