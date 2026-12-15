@@ -617,3 +617,17 @@ test('TV Token 换取地址：合法 http 地址可写入，非法值被拒绝',
     /必须以 http:\/\/ 或 https:\/\/ 开头/
   )
 })
+
+test('子目录：支持多级相对路径，拒绝穿越', async () => {
+  const { normalizeSubdir } = await import('../app/server/trim/media-dir.mjs')
+
+  // 树形选择器可以选到授权根以下任意层
+  assert.equal(normalizeSubdir(''), '')
+  assert.equal(normalizeSubdir('xiaoya'), 'xiaoya')
+  assert.equal(normalizeSubdir('电影/元数据'), '电影/元数据')
+
+  // 绝对路径、空段、. / .. 与反斜杠一律拒绝
+  for (const bad of ['/etc', '..', 'a/../b', 'a//b', './a', 'a\\b']) {
+    assert.throws(() => normalizeSubdir(bad), (error) => error.status === 400, bad)
+  }
+})

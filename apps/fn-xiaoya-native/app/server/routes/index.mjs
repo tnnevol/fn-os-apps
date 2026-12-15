@@ -52,6 +52,7 @@ import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capa
 import { listAddresses } from '../system/net.mjs'
 import { startSync, syncSnapshot } from '../sync/task.mjs'
 import {
+  browseAuthorized,
   createFolder,
   deleteEntry,
   listDirectory,
@@ -439,6 +440,16 @@ export function registerRoutes(router) {
     requireAdmin(user)
     const saved = await setMediaDir({ root: body?.root, subdir: body?.subdir ?? '' })
     return ok({ ...saved, path: resolveMediaDir() })
+  })
+
+  /**
+   * 树形选择器：浏览已授权范围。
+   *
+   * 与 /api/media/list 的区别是「不受当前已配置根限制」——选目录阶段
+   * 还没有根，需要先列出所有已授权目录供用户展开。
+   */
+  router.get('/api/media/browse', async ({ user, query }) => {
+    return ok(await browseAuthorized(String(query.path ?? ''), user.uid))
   })
 
   /** 浏览目录（仅限授权范围内）。 */

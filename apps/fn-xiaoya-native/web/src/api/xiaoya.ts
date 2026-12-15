@@ -292,6 +292,23 @@ export function saveMediaDir(payload: { root: string; subdir?: string }) {
   })
 }
 
+/**
+ * 树形选择器用的目录浏览。
+ *
+ * 与 fetchMediaList 的区别：不受「当前已配置根」限制，可以浏览任意
+ * 已授权目录，选目录阶段还没有生效的根。
+ */
+export function fetchMediaBrowse(path: string) {
+  return request.get<
+    ApiEnvelope<{
+      path: string
+      roots: string[]
+      parent: string | null
+      items: MediaEntry[]
+    }>
+  >({ url: '/api/media/browse', params: { path } })
+}
+
 export function fetchMediaList(path: string) {
   return request.get<ApiEnvelope<MediaList>>({ url: '/api/media/list', params: { path } })
 }
@@ -347,21 +364,23 @@ export interface SyncState {
 }
 
 export function fetchSync() {
-  return request.get<ApiEnvelope<{
-    config: SyncConfig
-    availablePaths: string[]
-    state: SyncState
-    /** 设备性能算出的并发推荐值 */
-    capacity: {
-      recommended: number
-      cores: number
-      freeMb: number
-      totalMb: number
-      reason: string
-    } | null
-    /** 并发输入边界；16 只是推荐值，不是上限 */
-    limits: { min: number, max: number }
-  }>>({
+  return request.get<
+    ApiEnvelope<{
+      config: SyncConfig
+      availablePaths: string[]
+      state: SyncState
+      /** 设备性能算出的并发推荐值 */
+      capacity: {
+        recommended: number
+        cores: number
+        freeMb: number
+        totalMb: number
+        reason: string
+      } | null
+      /** 并发输入边界；16 只是推荐值，不是上限 */
+      limits: { min: number; max: number }
+    }>
+  >({
     url: '/api/sync'
   })
 }
@@ -483,7 +502,6 @@ export interface AllCredentialsHealth {
 export function fetchCredentialHealth() {
   return request.get<ApiEnvelope<AllCredentialsHealth>>({ url: '/api/auth/health' })
 }
-
 
 /* ── 对外地址 与 阿里云盘目录创建 ─────────────────────── */
 

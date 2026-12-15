@@ -57,6 +57,32 @@ export function resolveMediaDir() {
 }
 
 /**
+ * 校验并规范化子目录相对路径。
+ *
+ * 树形选择器选中的目录往往比授权根深好几层，只允许单层会让树形选择
+ * 退化成「只能在第一层点」。安全性靠逐段校验保证：不允许空段、`.`、
+ * `..`、绝对路径或反斜杠，规范化后仍必须落在授权根内（由调用方再查一次）。
+ *
+ * @param {string} subdir 相对路径，'' 表示根本身
+ * @returns {string} 规范化后的相对路径
+ */
+export function normalizeSubdir(subdir) {
+  if (typeof subdir !== 'string') {
+    throw badRequest('子目录名称不合法', '请重新选择目录')
+  }
+  if (subdir === '') return ''
+  if (subdir.startsWith('/') || subdir.includes('\\')) {
+    throw badRequest('子目录名称不合法', '只能使用相对路径')
+  }
+  const segments = subdir.split('/')
+  const bad = segments.some(seg => seg === '' || seg === '.' || seg === '..')
+  if (bad) {
+    throw badRequest('子目录名称不合法', '不能包含空段、. 或 ..')
+  }
+  return segments.join('/')
+}
+
+/**
  * 设置媒体目录。
  *
  * root 必须是已授权目录之一（或已授目录本身）；subdir 只能是单层安全名称，
@@ -87,11 +113,11 @@ export async function setMediaDir({ root, subdir }) {
     )
   }
 
-  if (typeof subdir !== 'string' || subdir.includes('/') || subdir === '.' || subdir === '..') {
-    throw badRequest('子目录名称不合法', '只能使用不含 / 的名称')
+  const normalized = normalizeSubdir(subdir)
+  const target = normalized === '' ? root : join(root, normalized)
+  if (!isWithinAllowed(target, [root])) {
+    throw forbidden('目标目录超出授权范围', '请重新选择目录')
   }
-
-  const target = subdir === '' ? root : join(root, subdir)
   try {
     mkdirSync(target, { recursive: true })
   }
@@ -169,6 +195,69 @@ export async function listDirectory(path, uid) {
     })
 
   return { path: target, root, parent: target === root ? null : join(target, '..'), items }
+}
+
+/**
+ * 浏览授权范围（供树形选择器使用）。
+ *
+ * 与 listDirectory 的区别：后者只能浏览「当前已配置的根」，而选择目录时
+ * 用户需要先看到所有已授权根及其子目录，此时还没有生效的根。
+ * 因此这里按「任一已授权根」做前缀校验，并且只返回目录，不返回文件。
+ *
+ * @param {string} path 要浏览的目录；传 '' 时返回授权根列表
+ * @param {string|number} uid 当前用户 UID
+ * @returns {Promise<{path: string, roots: string[], parent: string|null, items: Array<object>}>} 目录内容
+ */
+export async function browseAuthorized(path, uid) {
+  const folders = await getSharedFolders()
+  if (!folders.ok) {
+    throw forbidden(
+      `无法读取已授权目录：${folders.reason}`,
+      '目录授权依赖飞牛运行环境；请在飞牛中打开本应用完成授权',
+    )
+  }
+  if (folders.paths.length === 0) {
+    return { path: '', roots: [], parent: null, items: [] }
+  }
+
+  const target = path === '' ? '' : path
+  if (target !== '' && !isWithinAllowed(target, folders.paths)) {
+    throw forbidden('该路径不在已授权目录内', '请从已授权目录开始选择')
+  }
+  if (target === '') {
+    return {
+      path: '',
+      roots: folders.paths,
+      parent: null,
+      items: folders.paths.map(p => ({ name: p.split('/').pop() ?? p, path: p, type: 'dir' })),
+    }
+  }
+
+  if (!existsSync(target)) throw notFound('目录不存在', '请刷新后重试')
+  if (!statSync(target).isDirectory()) throw badRequest('目标不是目录', '请选择一个目录')
+
+  const acl = await checkUserAcl(uid, [target])
+  if (acl.ok) {
+    const permission = acl.acl.get(target)
+    if (permission !== undefined && permission.readable !== true) {
+      throw forbidden('当前用户无权访问该目录', '请确认该目录对你的账号有读取权限')
+    }
+  }
+
+  let entries
+  try {
+    entries = readdirSync(target, { withFileTypes: true })
+  }
+  catch (error) {
+    throw serverError(`无法读取目录：${error.message}`, '请确认目录权限后重试')
+  }
+
+  const items = entries
+    .filter(entry => entry.isDirectory())
+    .map(entry => ({ name: entry.name, path: join(target, entry.name), type: 'dir' }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+
+  return { path: target, roots: folders.paths, parent: join(target, '..'), items }
 }
 
 /** 新建文件夹。 */

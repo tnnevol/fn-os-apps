@@ -10,6 +10,10 @@
     后端也会用已授权目录列表做二次校验，前端被改也绕不过去；
   - 开发环境没有宿主能力时，明确说明「请在飞牛中使用」，
     而不是给一个点了没反应的按钮。
+
+  两个入口的职责：
+  - 「授权目录」调用飞牛目录选择器，新增一个授权范围，选中后直接生效；
+  - 「选择目录」在弹框里用树形结构浏览已授权范围，选中任意一层使用。
 -->
 <template>
   <div class="media-dir">
@@ -19,9 +23,9 @@
     -->
     <div class="media-dir__bar">
       <div class="media-dir__buttons">
-        <ElButton type="primary" :loading="picking" @click="pickFolder"> 选择目录 </ElButton>
-        <ElButton v-if="state.authAvailable" :loading="loadingRoots" @click="openRoots">
-          已有授权目录
+        <ElButton type="primary" :loading="picking" @click="pickFolder"> 授权目录 </ElButton>
+        <ElButton v-if="state.authAvailable" :loading="loadingRoots" @click="openPicker">
+          选择目录
         </ElButton>
       </div>
       <div class="media-dir__current">
@@ -33,18 +37,42 @@
       </div>
     </div>
 
-    <!-- 已授权目录列表 -->
-    <div v-if="roots.length > 0" class="media-dir__roots">
-      <p class="media-dir__label">选择已授权目录</p>
-      <ElRadioGroup v-model="selectedRoot" class="media-dir__root-list">
-        <ElRadio v-for="p in roots" :key="p" :value="p" class="media-dir__root-item">
-          <code>{{ p }}</code>
-        </ElRadio>
-      </ElRadioGroup>
-      <ElButton type="primary" plain :loading="saving" @click="saveSelectedRoot"
-        >使用该目录</ElButton
-      >
-    </div>
+    <!--
+      树形选择器：按需展开（lazy），避免一次性递归整棵授权目录树。
+      只有目录会出现在树里，文件不参与选择。
+    -->
+    <ElDialog v-model="pickerVisible" title="选择元数据目录" width="560px" append-to-body>
+      <div class="media-dir__tree-wrap">
+        <ElTree
+          :props="treeProps"
+          :load="loadNode"
+          lazy
+          node-key="path"
+          highlight-current
+          :expand-on-click-node="false"
+          empty-text="没有可选的目录"
+          @node-click="onNodeClick"
+        />
+      </div>
+      <template #footer>
+        <div class="media-dir__footer">
+          <span class="media-dir__tree-tip" :title="selectedPath">
+            {{ selectedPath || '请选择要使用的目录' }}
+          </span>
+          <div class="media-dir__footer-actions">
+            <ElButton @click="pickerVisible = false">取消</ElButton>
+            <ElButton
+              type="primary"
+              :loading="saving"
+              :disabled="selectedPath === ''"
+              @click="confirmPick"
+            >
+              使用该目录
+            </ElButton>
+          </div>
+        </div>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -52,12 +80,25 @@
   import { onMounted, onUnmounted, ref } from 'vue'
   import { ElMessage } from 'element-plus'
   import { FolderOpened } from '@element-plus/icons-vue'
-  import { fetchMediaDir, fetchMediaRoots, saveMediaDir, type MediaDirState } from '@/api/xiaoya'
+  import {
+    fetchMediaBrowse,
+    fetchMediaDir,
+    fetchMediaRoots,
+    saveMediaDir,
+    type MediaDirState
+  } from '@/api/xiaoya'
   import { onAuthCallback, pickSharedFolder, warmupTrim } from '@/utils/trimAuth'
 
   defineOptions({ name: 'MediaDirPicker' })
 
   const emit = defineEmits<{ changed: [path: string] }>()
+
+  /** 树节点数据：path 唯一，label 只显示末级名称。 */
+  interface TreeNode {
+    path: string
+    label: string
+    leaf?: boolean
+  }
 
   const state = ref<MediaDirState>({
     root: '',
@@ -67,12 +108,17 @@
     authAvailable: false
   })
   const roots = ref<string[]>([])
-  /** 已授权目录弹框 */
-  const rootsVisible = ref(false)
-  const selectedRoot = ref('')
+  const pickerVisible = ref(false)
+  const selectedPath = ref('')
   const picking = ref(false)
   const saving = ref(false)
   const loadingRoots = ref(false)
+
+  const treeProps = {
+    label: 'label',
+    isLeaf: 'leaf',
+    children: 'children'
+  }
 
   async function load() {
     const res = await fetchMediaDir()
@@ -111,12 +157,12 @@
   }
 
   /**
-   * 打开弹框并拉取一次已授权目录。
+   * 打开树形选择器。
    *
-   * 先拉数据、成功后才开弹框：拿不到授权列表时直接提示即可，
-   * 不必先弹一个空壳再让用户关掉。
+   * 先确认有授权目录、成功后才开弹框：没有授权时直接提示去「授权目录」，
+   * 不必先弹一个空树再让用户关掉。
    */
-  async function openRoots() {
+  async function openPicker() {
     loadingRoots.value = true
     try {
       const res = await fetchMediaRoots()
@@ -126,13 +172,12 @@
       }
       const paths = res.data.paths
       if (paths.length === 0) {
-        ElMessage.warning('当前没有已授权的目录，请先选择目录完成授权')
+        ElMessage.warning('当前没有已授权的目录，请先点「授权目录」完成授权')
         return
       }
       roots.value = paths
-      // 当前目录若在授权列表里，默认选中它
-      selectedRoot.value = paths.includes(state.value.root) ? state.value.root : ''
-      rootsVisible.value = true
+      selectedPath.value = ''
+      pickerVisible.value = true
     } catch (error) {
       ElMessage.error(
         `读取已授权目录失败：${error instanceof Error ? error.message : String(error)}`
@@ -142,12 +187,71 @@
     }
   }
 
-  async function saveSelectedRoot() {
-    if (selectedRoot.value === '') return
+  /**
+   * 树节点按需加载。
+   *
+   * level 0 是根列表（已授权目录）；其余层级走 /api/media/browse。
+   * 返回空数组时不再显示展开箭头，等价于「这一层没有子目录」。
+   */
+  async function loadNode(
+    node: { level: number; data: TreeNode },
+    resolve: (nodes: TreeNode[]) => void
+  ) {
+    try {
+      if (node.level === 0) {
+        const res = await fetchMediaRoots()
+        const paths = res.data.available ? res.data.paths : []
+        if (!res.data.available && res.data.reason) ElMessage.warning(res.data.reason)
+        roots.value = paths
+        // 根节点显示完整路径：不同存储卷下可能有同名末级目录（如两个 1000）
+        resolve(paths.map((p) => ({ path: p, label: p })))
+        return
+      }
+      const res = await fetchMediaBrowse(node.data.path)
+      const dirs = res.data.items.filter((item) => item.type === 'dir')
+      resolve(
+        dirs.map((item) => ({
+          path: item.path,
+          label: item.name
+        }))
+      )
+    } catch (error) {
+      // 某个目录读不出来时保留树可用：只提示，不整体失败
+      ElMessage.error(`读取目录失败：${error instanceof Error ? error.message : String(error)}`)
+      resolve([])
+    }
+  }
+
+  function onNodeClick(data: TreeNode) {
+    selectedPath.value = data.path
+  }
+
+  /**
+   * 把选中路径拆成「授权根 + 相对子目录」。
+   *
+   * 后端只接受已授权根作为 root，其余层级放进 subdir；因此这里必须找
+   * 最长匹配的授权根，且按路径段比较（`/a/b` 不是 `/a/bc` 的根）。
+   */
+  function splitPath(path: string): { root: string; subdir: string } | null {
+    const matched = roots.value
+      .filter((root) => path === root || path.startsWith(`${root}/`))
+      .sort((a, b) => b.length - a.length)[0]
+    if (matched === undefined) return null
+    return { root: matched, subdir: path.slice(matched.length).replace(/^\/+/, '') }
+  }
+
+  async function confirmPick() {
+    if (selectedPath.value === '') return
+    const split = splitPath(selectedPath.value)
+    if (split === null) {
+      ElMessage.warning('所选目录不在已授权范围内，请重新选择')
+      return
+    }
     saving.value = true
     try {
-      await saveMediaDir({ root: selectedRoot.value })
+      await saveMediaDir(split)
       ElMessage.success('元数据目录已设置')
+      pickerVisible.value = false
       await load()
       emit('changed', state.value.path ?? '')
     } finally {
@@ -190,11 +294,6 @@
 
 <style lang="scss" scoped>
   .media-dir {
-    &__alert {
-      margin-bottom: 16px;
-      border-radius: 10px;
-    }
-
     // 按钮在左、路径紧随其后：先操作、后看结果，与页面其它表单一致
     &__bar {
       display: flex;
@@ -208,12 +307,6 @@
       flex-direction: column;
       gap: 4px;
       min-width: 0;
-    }
-
-    &__label {
-      margin: 0;
-      font-size: 12px;
-      color: var(--el-text-color-secondary);
     }
 
     &__path {
@@ -238,24 +331,34 @@
       gap: 8px;
     }
 
-    &__tree-node {
-      display: inline-flex;
-      gap: 6px;
+    // 固定高度避免展开时弹框不停长高，树内部自己滚动
+    &__tree-wrap {
+      height: 320px;
+      padding: 4px;
+      overflow: auto;
+      border: 1px solid var(--el-border-color-lighter);
+      border-radius: 8px;
+    }
+
+    &__footer {
+      display: flex;
+      gap: 12px;
       align-items: center;
+      justify-content: space-between;
     }
 
-    // 去掉「已授权」标签后靠字重区分：树里能列出的末级节点才是可选的，
-    // 中间层级（vol2/1000）不能选，只用于展示结构
-    &__tree-node--selectable {
-      font-weight: 600;
+    &__footer-actions {
+      display: flex;
+      flex-shrink: 0;
+      gap: 8px;
     }
 
+    // 选中路径较长时省略，完整路径放在 title 里
     &__tree-tip {
-      float: left;
-      max-width: 60%;
+      min-width: 0;
       overflow: hidden;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
-      line-height: 32px;
       color: var(--el-text-color-secondary);
       text-overflow: ellipsis;
       white-space: nowrap;
