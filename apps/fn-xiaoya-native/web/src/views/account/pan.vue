@@ -9,351 +9,6 @@
   同时保留手工粘贴入口——令牌过期、或用户手上已经有现成凭据时，
   重新扫码反而更麻烦（还要再走一次手机登录）。
 -->
-<template>
-  <div class="pan">
-    <!--
-      统一说明放这里，避免每张卡都重复一遍「双击可编辑」。
-      四个网盘面板的操作方式完全一样，逐卡提示只是噪音。
-    -->
-    <ElAlert
-      type="info"
-      show-icon
-      :closable="false"
-      title="两种填写方式"
-      description="扫码可自动写入；已有凭据时双击表格里的值直接改。过期只需重新扫码或重填，平台不会因扫码失效。"
-      class="pan__intro"
-    />
-
-    <GlassPanel title="阿里云盘">
-      <!-- 状态表格要放 40 位的转存目录 ID 和行内「选择」按钮，
-           三列等分（各 8）时表格最小宽度 330px 会超出 268px 的列宽被裁剪，
-           按钮正好落在裁剪区里点不到。这里给表格多分两格。 -->
-      <ElRow :gutter="24">
-        <ElCol :xs="24" :md="7">
-          <div class="pan__scan">
-            <template v-if="ali.qr !== null">
-              <QrCanvas :content="ali.qr" :size="160" />
-              <p class="pan__state">{{ aliStatusText }}</p>
-              <div class="pan__actions">
-                <ElButton size="small" :loading="ali.polling" @click="pollAli">刷新状态</ElButton>
-                <ElButton size="small" text @click="resetAli">重新生成</ElButton>
-              </div>
-            </template>
-            <template v-else>
-              <div class="pan__placeholder">
-                <ElIcon :size="28"><Iphone /></ElIcon>
-                <p>用阿里云盘 App 扫码授权</p>
-              </div>
-              <ElButton type="primary" :loading="ali.loading" @click="startAli">
-                生成二维码
-              </ElButton>
-            </template>
-          </div>
-        </ElCol>
-
-        <!--
-          Open Token 与 Refresh Token 是两套独立授权，但操作方式一样，
-          并排放比上下两张卡更容易理解「这是同一件事的两种凭据」。
-        -->
-        <ElCol :xs="24" :md="7">
-          <div class="pan__scan">
-            <template v-if="openToken.qrImage !== '' || openToken.qr !== null">
-              <img
-                v-if="openToken.qrImage !== ''"
-                :src="openToken.qrImage"
-                alt="Open Token 授权二维码"
-                class="pan__qr-image"
-              />
-              <QrCanvas v-else :content="openToken.qr ?? ''" :size="160" />
-              <p class="pan__state">{{ openTokenStatusText }}</p>
-              <div class="pan__actions">
-                <ElButton size="small" :loading="openToken.polling" @click="pollOpenToken">
-                  刷新状态
-                </ElButton>
-                <ElButton size="small" text @click="resetOpenToken"> 重新生成 </ElButton>
-              </div>
-            </template>
-            <template v-else>
-              <div class="pan__placeholder">
-                <ElIcon :size="24">
-                  <Key />
-                </ElIcon>
-                <p>扫码获取 Open Token</p>
-              </div>
-              <ElButton type="primary" :loading="openToken.loading" @click="startOpenToken">
-                生成二维码
-              </ElButton>
-            </template>
-          </div>
-        </ElCol>
-
-        <ElCol :xs="24" :md="10">
-          <!-- 状态挂在各自字段行上：标题只给一个笼统结论时，
-               用户看不出到底是哪个凭据有效 -->
-          <h4 class="pan__label">当前状态</h4>
-          <!-- 用 ElTable 承载：与面板其它页面的表格视觉一致，且支持行分隔 -->
-          <ElTable :data="aliRows" size="small" border class="pan__table">
-            <ElTableColumn label="字段" width="150">
-              <template #default="{ row }">
-                <span class="pan__field">
-                  {{ row.label }}
-                  <ElTag
-                    v-if="fieldHealth(row)"
-                    :type="healthTagType(fieldHealth(row)!.status)"
-                    effect="light"
-                    size="small"
-                    :title="fieldHealth(row)!.message"
-                  >
-                    {{ healthLabel(fieldHealth(row)!.status) }}
-                  </ElTag>
-                  <ElTag
-                    v-else-if="row.healthKey && healthLoading"
-                    type="info"
-                    effect="plain"
-                    size="small"
-                  >
-                    检测中…
-                  </ElTag>
-                </span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="值" min-width="180">
-              <template #default="{ row }">
-                <div class="pan__value-cell">
-                  <EditableValue
-                    :label="row.label"
-                    :masked="row.masked"
-                    :configured="row.configured"
-                    :secret="row.secret"
-                    :multiline="row.multiline"
-                    :placeholder="row.placeholder"
-                    :value="row.value"
-                    :on-save="(v) => onEdit(row.key, v)"
-                    :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
-                  />
-                  <!-- 转存目录只能从网盘里挑，不让人手输 40 位十六进制串 -->
-                  <!-- 点击前先校验 Refresh Token：没有它列不出目录，
-                     与其弹出空壳对话框再报错，不如当场说清缺什么 -->
-                  <ElButton
-                    v-if="row.key === 'transferFolderId'"
-                    size="small"
-                    type="primary"
-                    plain
-                    class="pan__pick-folder"
-                    @click="openFolderPicker"
-                  >
-                    选择
-                  </ElButton>
-                </div>
-              </template>
-            </ElTableColumn>
-          </ElTable>
-        </ElCol>
-      </ElRow>
-
-      <ElDialog v-model="folderVisible" title="选择转存目录" width="600px" append-to-body>
-        <AliyunFolderPicker @picked="onFolderPicked" />
-        <template #footer>
-          <ElButton @click="folderVisible = false">取消</ElButton>
-        </template>
-      </ElDialog>
-    </GlassPanel>
-
-    <GlassPanel title="115 网盘">
-      <ElRow :gutter="24">
-        <ElCol :xs="24" :md="12">
-          <div class="pan__scan">
-            <!--
-              扫码前选设备端：不同端换到的 Cookie 设备类型与风控等级不同。
-              支付宝小程序最宽松，设为默认。
-            -->
-            <div v-if="pan.qr === null" class="pan__app-picker">
-              <span class="pan__label">登录端</span>
-              <ElSelect v-model="pan.app" size="small" class="pan__app-select">
-                <ElOption
-                  v-for="item in qrApps"
-                  :key="item.value"
-                  :label="item.label"
-                  :value="item.value"
-                />
-              </ElSelect>
-            </div>
-            <template v-if="pan.qr !== null">
-              <QrCanvas :content="pan.qr" :size="160" />
-              <p class="pan__state">{{ panStatusText }}</p>
-              <div class="pan__actions">
-                <ElButton size="small" :loading="pan.polling" @click="poll115">刷新状态</ElButton>
-                <ElButton size="small" text @click="reset115">重新生成</ElButton>
-              </div>
-            </template>
-            <template v-else>
-              <div class="pan__placeholder">
-                <ElIcon :size="28"><Iphone /></ElIcon>
-                <p>用 115 App 扫码授权</p>
-              </div>
-              <ElButton type="primary" :loading="pan.loading" @click="start115"
-                >生成二维码</ElButton
-              >
-            </template>
-            <p class="pan__hint">确认登录后会自动换取 Cookie 并写入配置。</p>
-          </div>
-        </ElCol>
-
-        <ElCol :xs="24" :md="12">
-          <h4 class="pan__label">当前状态</h4>
-          <ElTable :data="pan115Rows" size="small" border class="pan__table">
-            <ElTableColumn label="字段" width="130">
-              <template #default="{ row }">
-                <span class="pan__field">
-                  {{ row.label }}
-                  <ElTag
-                    v-if="fieldHealth(row)"
-                    :type="healthTagType(fieldHealth(row)!.status)"
-                    effect="light"
-                    size="small"
-                    :title="fieldHealth(row)!.message"
-                  >
-                    {{ healthLabel(fieldHealth(row)!.status) }}
-                  </ElTag>
-                  <ElTag
-                    v-else-if="row.healthKey && healthLoading"
-                    type="info"
-                    effect="plain"
-                    size="small"
-                  >
-                    检测中…
-                  </ElTag>
-                </span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="值" min-width="220">
-              <template #default="{ row }">
-                <EditableValue
-                  :label="row.label"
-                  :masked="row.masked"
-                  :configured="row.configured"
-                  :secret="row.secret"
-                  :multiline="row.multiline"
-                  :placeholder="row.placeholder"
-                  :value="row.value"
-                  :on-save="(v) => onEdit(row.key, v)"
-                  :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
-                />
-              </template>
-            </ElTableColumn>
-          </ElTable>
-        </ElCol>
-      </ElRow>
-    </GlassPanel>
-
-    <!--
-      夸克 / UC 没有可用的扫码授权接口，只能手工粘贴 Cookie。
-      与上面「扫码即写入」的两家刻意分开呈现：如果混在同一个扫码卡片里，
-      用户会一直等二维码，而这两项永远不会有二维码可扫。
-    -->
-    <GlassPanel
-      title="夸克 / UC 网盘"
-      description="这两个网盘没有扫码授权接口，需要从浏览器复制 Cookie 后粘贴保存。"
-    >
-      <ElRow :gutter="24">
-        <ElCol :xs="24" :md="12">
-          <h4 class="pan__label">夸克网盘</h4>
-          <ElTable :data="quarkRows" size="small" border class="pan__table">
-            <ElTableColumn label="字段" width="120">
-              <template #default="{ row }">
-                <span class="pan__field">
-                  {{ row.label }}
-                  <ElTag
-                    v-if="fieldHealth(row)"
-                    :type="healthTagType(fieldHealth(row)!.status)"
-                    effect="light"
-                    size="small"
-                    :title="fieldHealth(row)!.message"
-                  >
-                    {{ healthLabel(fieldHealth(row)!.status) }}
-                  </ElTag>
-                  <ElTag
-                    v-else-if="row.healthKey && healthLoading"
-                    type="info"
-                    effect="plain"
-                    size="small"
-                  >
-                    检测中…
-                  </ElTag>
-                </span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="值" min-width="180">
-              <template #default="{ row }">
-                <EditableValue
-                  :label="row.label"
-                  :masked="row.masked"
-                  :configured="row.configured"
-                  :secret="row.secret"
-                  :multiline="row.multiline"
-                  :placeholder="row.placeholder"
-                  :value="row.value"
-                  :on-save="(v) => onEdit(row.key, v)"
-                  :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
-                />
-              </template>
-            </ElTableColumn>
-          </ElTable>
-        </ElCol>
-
-        <ElCol :xs="24" :md="12">
-          <h4 class="pan__label">UC 网盘</h4>
-          <ElTable :data="ucRows" size="small" border class="pan__table">
-            <ElTableColumn label="字段" width="120">
-              <template #default="{ row }">
-                <span class="pan__field">
-                  {{ row.label }}
-                  <ElTag
-                    v-if="fieldHealth(row)"
-                    :type="healthTagType(fieldHealth(row)!.status)"
-                    effect="light"
-                    size="small"
-                    :title="fieldHealth(row)!.message"
-                  >
-                    {{ healthLabel(fieldHealth(row)!.status) }}
-                  </ElTag>
-                  <ElTag
-                    v-else-if="row.healthKey && healthLoading"
-                    type="info"
-                    effect="plain"
-                    size="small"
-                  >
-                    检测中…
-                  </ElTag>
-                </span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="值" min-width="180">
-              <template #default="{ row }">
-                <EditableValue
-                  :label="row.label"
-                  :masked="row.masked"
-                  :configured="row.configured"
-                  :secret="row.secret"
-                  :multiline="row.multiline"
-                  :placeholder="row.placeholder"
-                  :value="row.value"
-                  :on-save="(v) => onEdit(row.key, v)"
-                  :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
-                />
-              </template>
-            </ElTableColumn>
-          </ElTable>
-        </ElCol>
-      </ElRow>
-      <p class="pan__hint">
-        获取方式：浏览器登录对应网盘网页版 → 开发者工具 Network → 任选一个请求 → 复制请求头 Cookie
-        整段。
-      </p>
-    </GlassPanel>
-  </div>
-</template>
-
 <script setup lang="ts">
   import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
   import { ElMessage, ElMessageBox } from 'element-plus'
@@ -361,6 +16,7 @@
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import QrCanvas from '@/components/glass/QrCanvas.vue'
   import EditableValue from '@/components/media/EditableValue.vue'
+  import CredentialHealthTag from '@/components/media/CredentialHealthTag.vue'
   import {
     create115Qr,
     createAlipanQr,
@@ -815,20 +471,6 @@
     return row.healthKey ? health.value?.[row.healthKey] : undefined
   }
 
-  /** 检测结果对应的标签样式。 */
-  function healthTagType(status?: string): 'success' | 'danger' | 'info' {
-    if (status === 'valid') return 'success'
-    if (status === 'invalid') return 'danger'
-    return 'info'
-  }
-
-  /** 检测结果对应的文案。 */
-  function healthLabel(status?: string): string {
-    if (status === 'valid') return '有效'
-    if (status === 'invalid') return '已失效'
-    return '未知'
-  }
-
   /* ── 轮询 ───────────────────────────────────────────── */
 
   // 扫码确认是异步的（用户可能过一会儿才在手机上点确认），
@@ -862,6 +504,309 @@
   })
 </script>
 
+<template>
+  <div class="pan">
+    <!--
+      统一说明放这里，避免每张卡都重复一遍「双击可编辑」。
+      四个网盘面板的操作方式完全一样，逐卡提示只是噪音。
+    -->
+    <ElAlert
+      type="info"
+      show-icon
+      :closable="false"
+      title="两种填写方式"
+      description="扫码可自动写入；已有凭据时双击表格里的值直接改。过期只需重新扫码或重填，平台不会因扫码失效。"
+      class="pan__intro"
+    />
+
+    <GlassPanel title="阿里云盘">
+      <!-- 状态表格要放 40 位的转存目录 ID 和行内「选择」按钮，
+           三列等分（各 8）时表格最小宽度 330px 会超出 268px 的列宽被裁剪，
+           按钮正好落在裁剪区里点不到。这里给表格多分两格。 -->
+      <ElRow :gutter="24">
+        <ElCol :xs="24" :md="7">
+          <div class="pan__scan">
+            <template v-if="ali.qr !== null">
+              <QrCanvas :content="ali.qr" :size="160" />
+              <p class="pan__state">
+                {{ aliStatusText }}
+              </p>
+              <div class="pan__actions">
+                <ElButton size="small" :loading="ali.polling" @click="pollAli"> 刷新状态 </ElButton>
+                <ElButton size="small" text @click="resetAli"> 重新生成 </ElButton>
+              </div>
+            </template>
+            <template v-else>
+              <div class="pan__placeholder">
+                <ElIcon :size="28">
+                  <Iphone />
+                </ElIcon>
+                <p>用阿里云盘 App 扫码授权</p>
+              </div>
+              <ElButton type="primary" :loading="ali.loading" @click="startAli">
+                生成二维码
+              </ElButton>
+            </template>
+          </div>
+        </ElCol>
+
+        <!--
+          Open Token 与 Refresh Token 是两套独立授权，但操作方式一样，
+          并排放比上下两张卡更容易理解「这是同一件事的两种凭据」。
+        -->
+        <ElCol :xs="24" :md="7">
+          <div class="pan__scan">
+            <template v-if="openToken.qrImage !== '' || openToken.qr !== null">
+              <img
+                v-if="openToken.qrImage !== ''"
+                :src="openToken.qrImage"
+                alt="Open Token 授权二维码"
+                class="pan__qr-image"
+              />
+              <QrCanvas v-else :content="openToken.qr ?? ''" :size="160" />
+              <p class="pan__state">
+                {{ openTokenStatusText }}
+              </p>
+              <div class="pan__actions">
+                <ElButton size="small" :loading="openToken.polling" @click="pollOpenToken">
+                  刷新状态
+                </ElButton>
+                <ElButton size="small" text @click="resetOpenToken"> 重新生成 </ElButton>
+              </div>
+            </template>
+            <template v-else>
+              <div class="pan__placeholder">
+                <ElIcon :size="24">
+                  <Key />
+                </ElIcon>
+                <p>扫码获取 Open Token</p>
+              </div>
+              <ElButton type="primary" :loading="openToken.loading" @click="startOpenToken">
+                生成二维码
+              </ElButton>
+            </template>
+          </div>
+        </ElCol>
+
+        <ElCol :xs="24" :md="10">
+          <!-- 状态挂在各自字段行上：标题只给一个笼统结论时，
+               用户看不出到底是哪个凭据有效 -->
+          <h4 class="pan__label"> 当前状态 </h4>
+          <!-- 用 ElTable 承载：与面板其它页面的表格视觉一致，且支持行分隔 -->
+          <ElTable :data="aliRows" size="small" border class="pan__table">
+            <ElTableColumn label="字段" width="190">
+              <template #default="{ row }">
+                <span class="pan__field">
+                  {{ row.label }}
+                  <CredentialHealthTag
+                    :health="fieldHealth(row)"
+                    :loading="row.healthKey !== undefined && healthLoading"
+                  />
+                </span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="值" min-width="180">
+              <template #default="{ row }">
+                <div class="pan__value-cell">
+                  <EditableValue
+                    :label="row.label"
+                    :masked="row.masked"
+                    :configured="row.configured"
+                    :secret="row.secret"
+                    :multiline="row.multiline"
+                    :placeholder="row.placeholder"
+                    :value="row.value"
+                    :on-save="(v) => onEdit(row.key, v)"
+                    :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
+                  />
+                  <!-- 转存目录只能从网盘里挑，不让人手输 40 位十六进制串 -->
+                  <!-- 点击前先校验 Refresh Token：没有它列不出目录，
+                     与其弹出空壳对话框再报错，不如当场说清缺什么 -->
+                  <ElButton
+                    v-if="row.key === 'transferFolderId'"
+                    size="small"
+                    type="primary"
+                    plain
+                    class="pan__pick-folder"
+                    @click="openFolderPicker"
+                  >
+                    选择
+                  </ElButton>
+                </div>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </ElCol>
+      </ElRow>
+
+      <ElDialog v-model="folderVisible" title="选择转存目录" width="600px" append-to-body>
+        <AliyunFolderPicker @picked="onFolderPicked" />
+        <template #footer>
+          <ElButton @click="folderVisible = false"> 取消 </ElButton>
+        </template>
+      </ElDialog>
+    </GlassPanel>
+
+    <GlassPanel title="115 网盘">
+      <ElRow :gutter="24">
+        <ElCol :xs="24" :md="12">
+          <div class="pan__scan">
+            <!--
+              扫码前选设备端：不同端换到的 Cookie 设备类型与风控等级不同。
+              支付宝小程序最宽松，设为默认。
+            -->
+            <div v-if="pan.qr === null" class="pan__app-picker">
+              <span class="pan__label">登录端</span>
+              <ElSelect v-model="pan.app" size="small" class="pan__app-select">
+                <ElOption
+                  v-for="item in qrApps"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </ElSelect>
+            </div>
+            <template v-if="pan.qr !== null">
+              <QrCanvas :content="pan.qr" :size="160" />
+              <p class="pan__state">
+                {{ panStatusText }}
+              </p>
+              <div class="pan__actions">
+                <ElButton size="small" :loading="pan.polling" @click="poll115"> 刷新状态 </ElButton>
+                <ElButton size="small" text @click="reset115"> 重新生成 </ElButton>
+              </div>
+            </template>
+            <template v-else>
+              <div class="pan__placeholder">
+                <ElIcon :size="28">
+                  <Iphone />
+                </ElIcon>
+                <p>用 115 App 扫码授权</p>
+              </div>
+              <ElButton type="primary" :loading="pan.loading" @click="start115">
+                生成二维码
+              </ElButton>
+            </template>
+            <p class="pan__hint"> 确认登录后会自动换取 Cookie 并写入配置。 </p>
+          </div>
+        </ElCol>
+
+        <ElCol :xs="24" :md="12">
+          <h4 class="pan__label"> 当前状态 </h4>
+          <ElTable :data="pan115Rows" size="small" border class="pan__table">
+            <ElTableColumn label="字段" width="180">
+              <template #default="{ row }">
+                <span class="pan__field">
+                  {{ row.label }}
+                  <CredentialHealthTag
+                    :health="fieldHealth(row)"
+                    :loading="row.healthKey !== undefined && healthLoading"
+                  />
+                </span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="值" min-width="220">
+              <template #default="{ row }">
+                <EditableValue
+                  :label="row.label"
+                  :masked="row.masked"
+                  :configured="row.configured"
+                  :secret="row.secret"
+                  :multiline="row.multiline"
+                  :placeholder="row.placeholder"
+                  :value="row.value"
+                  :on-save="(v) => onEdit(row.key, v)"
+                  :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
+                />
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </ElCol>
+      </ElRow>
+    </GlassPanel>
+
+    <!--
+      夸克 / UC 没有可用的扫码授权接口，只能手工粘贴 Cookie。
+      与上面「扫码即写入」的两家刻意分开呈现：如果混在同一个扫码卡片里，
+      用户会一直等二维码，而这两项永远不会有二维码可扫。
+    -->
+    <GlassPanel
+      title="夸克 / UC 网盘"
+      description="这两个网盘没有扫码授权接口，需要从浏览器复制 Cookie 后粘贴保存。"
+    >
+      <ElRow :gutter="24">
+        <ElCol :xs="24" :md="12">
+          <h4 class="pan__label"> 夸克网盘 </h4>
+          <ElTable :data="quarkRows" size="small" border class="pan__table">
+            <ElTableColumn label="字段" width="170">
+              <template #default="{ row }">
+                <span class="pan__field">
+                  {{ row.label }}
+                  <CredentialHealthTag
+                    :health="fieldHealth(row)"
+                    :loading="row.healthKey !== undefined && healthLoading"
+                  />
+                </span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="值" min-width="180">
+              <template #default="{ row }">
+                <EditableValue
+                  :label="row.label"
+                  :masked="row.masked"
+                  :configured="row.configured"
+                  :secret="row.secret"
+                  :multiline="row.multiline"
+                  :placeholder="row.placeholder"
+                  :value="row.value"
+                  :on-save="(v) => onEdit(row.key, v)"
+                  :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
+                />
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </ElCol>
+
+        <ElCol :xs="24" :md="12">
+          <h4 class="pan__label"> UC 网盘 </h4>
+          <ElTable :data="ucRows" size="small" border class="pan__table">
+            <ElTableColumn label="字段" width="170">
+              <template #default="{ row }">
+                <span class="pan__field">
+                  {{ row.label }}
+                  <CredentialHealthTag
+                    :health="fieldHealth(row)"
+                    :loading="row.healthKey !== undefined && healthLoading"
+                  />
+                </span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="值" min-width="180">
+              <template #default="{ row }">
+                <EditableValue
+                  :label="row.label"
+                  :masked="row.masked"
+                  :configured="row.configured"
+                  :secret="row.secret"
+                  :multiline="row.multiline"
+                  :placeholder="row.placeholder"
+                  :value="row.value"
+                  :on-save="(v) => onEdit(row.key, v)"
+                  :on-clear="row.configured ? () => onClear(row.key, row.label) : undefined"
+                />
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </ElCol>
+      </ElRow>
+      <p class="pan__hint">
+        获取方式：浏览器登录对应网盘网页版 → 开发者工具 Network → 任选一个请求 → 复制请求头 Cookie
+        整段。
+      </p>
+    </GlassPanel>
+  </div>
+</template>
+
 <style lang="scss" scoped>
   .pan {
     // 卡片间统一 20px 间距：由容器控制，不依赖 GlassPanel 的相邻兄弟选择器
@@ -870,11 +815,13 @@
     gap: 20px;
 
     // 字段名 + 有效性标签；标签跟字段走，窄屏时允许换行
+    // 字段名与状态标签排在同一行：状态只占两三个字，折行反而更难扫读
     &__field {
       display: inline-flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       gap: 6px;
       align-items: center;
+      white-space: nowrap;
     }
 
     &__label {
