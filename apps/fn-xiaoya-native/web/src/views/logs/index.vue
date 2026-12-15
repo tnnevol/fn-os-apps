@@ -7,50 +7,8 @@
   与小雅容器日志的区别：容器日志来自 `docker logs`（小雅自己的输出），
   这里只读应用自己的文件，两者不混在一起。
 -->
-<template>
-  <div class="app-log">
-    <GlassPanel title="应用日志" :description="`来源：${path || '应用数据目录 / server.log'}`">
-      <template #header>
-        <div class="app-log__header">
-          <ElSelect v-model="interval" size="small" class="app-log__interval">
-            <ElOption
-              v-for="item in options"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElButton size="small" :loading="manualLoading" @click="refresh">刷新</ElButton>
-          <ElButton size="small" :disabled="logs === ''" @click="copy">复制</ElButton>
-        </div>
-      </template>
-
-      <ElAlert
-        v-if="!available && reason"
-        type="info"
-        :closable="false"
-        show-icon
-        :title="reason"
-        class="app-log__alert"
-      />
-
-      <div v-else class="app-log__viewer" :class="{ 'app-log__viewer--wrap': wrap }">
-        <pre class="app-log__text">{{ logs }}</pre>
-      </div>
-
-      <div class="app-log__footer">
-        <ElCheckbox v-model="wrap" size="small">自动换行</ElCheckbox>
-        <span class="app-log__meta">
-          <template v-if="size > 0">文件大小 {{ formatSize(size) }} · </template>
-          显示最近 {{ lineCount }} 行
-        </span>
-      </div>
-    </GlassPanel>
-  </div>
-</template>
-
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { fetchAppLog } from '@/api/xiaoya'
@@ -67,12 +25,47 @@
   /** 自动换行：默认开——日志里路径与直链很长，不开只能横向拖动 */
   const wrap = ref(true)
 
+  /**
+   * 新日志到达时滚动到底部。
+   *
+   * 默认开：日志的用法就是「看最新一条」。关掉后用户可以停在自己
+   * 关心的那一段，不会被新日志顶走。
+   */
+  const autoScroll = ref(true)
+
+  const rootEl = ref<HTMLElement>()
+  const viewerEl = ref<HTMLElement>()
+  const pageHeight = ref('')
+
+  /**
+   * 让卡片撑满剩余空间。
+   *
+   * 不能用 height: 100%：外层 `.art-page-view` 没有固定高度，百分比会
+   * 退化成内容高度。这里量一次卡片顶部位置，用视口高度减掉它，
+   * 侧栏折叠、标签页开关导致的高度变化由 resize 重新计算。
+   */
+  function updateHeight() {
+    const el = rootEl.value
+    if (!el) return
+    const top = el.getBoundingClientRect().top
+    // 320px 是下限：窗口再矮也保证能看清几行日志
+    pageHeight.value = `${Math.max(320, window.innerHeight - top - 24)}px`
+  }
+
   const lineCount = computed(() => (logs.value === '' ? 0 : logs.value.split('\n').length))
 
   function formatSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  }
+
+  /** 有新内容且开着自动滚动时，把日志区推到底部。 */
+  async function scrollToBottom() {
+    if (!autoScroll.value) return
+    await nextTick()
+    const el = viewerEl.value
+    if (el) el.scrollTop = el.scrollHeight
   }
 
   async function load() {
@@ -83,7 +76,13 @@
     available.value = res.data.available
     reason.value = res.data.reason ?? ''
     size.value = res.data.size ?? 0
+    await scrollToBottom()
   }
+
+  // 首次渲染后也要贴底：否则打开页面看到的是最旧的一段
+  watch(logs, () => {
+    void scrollToBottom()
+  })
 
   // 定时刷新不点亮按钮，手动点才转圈（与容器日志页保持一致）
   const auto = useAutoRefresh({ storageKey: 'fn-xiaoya:app-log-refresh', run: load })
@@ -103,12 +102,82 @@
   }
 
   onMounted(() => {
+    updateHeight()
+    window.addEventListener('resize', updateHeight)
     void auto.start()
+  })
+
+  onUnmounted(() => {
+    window.removeEventListener('resize', updateHeight)
   })
 </script>
 
+<template>
+  <div ref="rootEl" class="app-log" :style="{ height: pageHeight }">
+    <GlassPanel title="应用日志" :description="`来源：${path || '应用数据目录 / server.log'}`">
+      <template #header>
+        <div class="app-log__header">
+          <ElSelect v-model="interval" size="small" class="app-log__interval">
+            <ElOption
+              v-for="item in options"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </ElSelect>
+          <ElButton size="small" :loading="manualLoading" @click="refresh"> 刷新 </ElButton>
+          <ElButton size="small" :disabled="logs === ''" @click="copy"> 复制 </ElButton>
+        </div>
+      </template>
+
+      <ElAlert
+        v-if="!available && reason"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="reason"
+        class="app-log__alert"
+      />
+
+      <div v-else ref="viewerEl" class="app-log__viewer" :class="{ 'app-log__viewer--wrap': wrap }">
+        <pre class="app-log__text">{{ logs }}</pre>
+      </div>
+
+      <div class="app-log__footer">
+        <div class="app-log__switches">
+          <ElCheckbox v-model="wrap" size="small"> 自动换行 </ElCheckbox>
+          <ElCheckbox v-model="autoScroll" size="small"> 新日志滚动触底 </ElCheckbox>
+        </div>
+        <span class="app-log__meta">
+          <template v-if="size > 0">文件大小 {{ formatSize(size) }} · </template>
+          显示最近 {{ lineCount }} 行
+        </span>
+      </div>
+    </GlassPanel>
+  </div>
+</template>
+
 <style lang="scss" scoped>
   .app-log {
+    // 卡片撑满剩余高度：外层高度由脚本量出，内部用 flex 把日志区吃掉
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+
+    :deep(.glass-panel) {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    :deep(.glass-panel__body) {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-height: 0;
+    }
+
     &__header {
       display: flex;
       gap: 8px;
@@ -125,7 +194,8 @@
 
     // 深色底 + 等宽字体：日志里的时间戳与路径对齐后更容易扫读
     &__viewer {
-      height: 460px;
+      flex: 1;
+      min-height: 160px;
       padding: 12px 14px;
       overflow: auto;
       background: var(--el-fill-color-darker);
@@ -152,10 +222,17 @@
 
     &__footer {
       display: flex;
+      flex-shrink: 0;
       gap: 12px;
       align-items: center;
       justify-content: space-between;
       margin-top: 10px;
+    }
+
+    &__switches {
+      display: flex;
+      gap: 16px;
+      align-items: center;
     }
 
     &__meta {

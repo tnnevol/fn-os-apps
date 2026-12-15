@@ -1,187 +1,17 @@
 <!-- 顶部栏 -->
-<template>
-  <div
-    class="w-full bg-[var(--default-bg-color)]"
-    :class="[
-      tabStyle === 'tab-card' || tabStyle === 'tab-google' ? 'mb-5 max-sm:mb-3 !bg-box' : ''
-    ]"
-  >
-    <div
-      class="relative box-border flex-b h-15 leading-15 select-none"
-      :class="[
-        tabStyle === 'tab-card' || tabStyle === 'tab-google'
-          ? 'border-b border-[var(--art-card-border)]'
-          : ''
-      ]"
-    >
-      <div class="flex-c flex-1 min-w-0 leading-15" style="display: flex">
-        <!-- 系统信息  -->
-        <div class="flex-c c-p" @click="toHome" v-if="isTopMenu">
-          <ArtLogo class="pl-4.5" />
-          <p v-if="width >= 1400" class="my-0 mx-2 ml-2 text-lg">{{ AppConfig.systemInfo.name }}</p>
-        </div>
-
-        <ArtLogo
-          class="!hidden pl-3.5 overflow-hidden align-[-0.15em] fill-current"
-          @click="toHome"
-        />
-
-        <!-- 菜单按钮 -->
-        <ArtIconButton
-          v-if="isLeftMenu && shouldShowMenuButton"
-          icon="ri:menu-2-fill"
-          class="ml-3 max-sm:ml-[7px]"
-          @click="visibleMenu"
-        />
-
-        <!-- 刷新按钮 -->
-        <ArtIconButton
-          v-if="shouldShowRefreshButton"
-          icon="ri:refresh-line"
-          class="!ml-3 refresh-btn max-sm:!hidden"
-          :style="{ marginLeft: !isLeftMenu ? '10px' : '0' }"
-          @click="reload"
-        />
-
-        <!-- 快速入口 -->
-        <ArtFastEnter v-if="shouldShowFastEnter && width >= headerBarFastEnterMinWidth">
-          <ArtIconButton icon="ri:function-line" class="ml-3" />
-        </ArtFastEnter>
-
-        <!-- 面包屑 -->
-        <ArtBreadcrumb
-          v-if="(shouldShowBreadcrumb && isLeftMenu) || (shouldShowBreadcrumb && isDualMenu)"
-        />
-
-        <!-- 顶部菜单 -->
-        <ArtHorizontalMenu v-if="isTopMenu" :list="menuList" />
-
-        <!-- 混合菜单-顶部 -->
-        <ArtMixedMenu v-if="isTopLeftMenu" :list="menuList" />
-      </div>
-
-      <div class="flex-c gap-2.5">
-        <!-- 搜索 -->
-        <div
-          v-if="shouldShowGlobalSearch"
-          class="flex-cb w-40 h-9 px-2.5 c-p border border-g-400 rounded-custom-sm max-md:!hidden"
-          @click="openSearchDialog"
-        >
-          <div class="flex-c">
-            <ArtSvgIcon icon="ri:search-line" class="text-sm text-g-500" />
-            <span class="ml-1 text-xs font-normal text-g-500">{{ $t('topBar.search.title') }}</span>
-          </div>
-          <div class="flex-c h-5 px-1.5 text-g-500/80 border border-g-400 rounded">
-            <ArtSvgIcon v-if="isWindows" icon="vaadin:ctrl-a" class="text-sm" />
-            <ArtSvgIcon v-else icon="ri:command-fill" class="text-xs" />
-            <span class="ml-0.5 text-xs">k</span>
-          </div>
-        </div>
-
-        <!-- 全屏按钮 -->
-        <ArtIconButton
-          v-if="shouldShowFullscreen"
-          :icon="isFullscreen ? 'ri:fullscreen-exit-line' : 'ri:fullscreen-fill'"
-          :class="[!isFullscreen ? 'full-screen-btn' : 'exit-full-screen-btn', 'ml-3']"
-          class="max-md:!hidden"
-          @click="toggleFullScreen"
-        />
-
-        <!-- 国际化按钮 -->
-        <ElDropdown
-          @command="changeLanguage"
-          popper-class="langDropDownStyle"
-          v-if="shouldShowLanguage"
-        >
-          <ArtIconButton icon="ri:translate-2" class="language-btn text-[19px]" />
-          <template #dropdown>
-            <ElDropdownMenu>
-              <div v-for="item in languageOptions" :key="item.value" class="lang-btn-item">
-                <ElDropdownItem
-                  :command="item.value"
-                  :class="{ 'is-selected': locale === item.value }"
-                >
-                  <span class="menu-txt">{{ item.label }}</span>
-                  <ArtSvgIcon icon="ri:check-fill" v-if="locale === item.value" />
-                </ElDropdownItem>
-              </div>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
-
-        <!-- 通知按钮 -->
-        <ArtIconButton
-          v-if="shouldShowNotification"
-          icon="ri:notification-2-line"
-          class="notice-button relative"
-          @click="visibleNotice"
-        >
-          <div class="absolute top-2 right-2 size-1.5 !bg-danger rounded-full"></div>
-        </ArtIconButton>
-
-        <!-- 聊天按钮 -->
-        <ArtIconButton
-          v-if="shouldShowChat"
-          icon="ri:message-3-line"
-          class="chat-button relative"
-          @click="openChat"
-        >
-          <div class="breathing-dot absolute top-2 right-2 size-1.5 !bg-success rounded-full"></div>
-        </ArtIconButton>
-
-        <!-- 设置按钮 -->
-        <div v-if="shouldShowSettings">
-          <ElPopover :visible="showSettingGuide" placement="bottom-start" :width="190" :offset="0">
-            <template #reference>
-              <div class="flex-cc">
-                <ArtIconButton icon="ri:settings-line" class="setting-btn" @click="openSetting" />
-              </div>
-            </template>
-            <template #default>
-              <p
-                >{{ $t('topBar.guide.title')
-                }}<span :style="{ color: systemThemeColor }"> {{ $t('topBar.guide.theme') }} </span
-                >、
-                <span :style="{ color: systemThemeColor }"> {{ $t('topBar.guide.menu') }} </span>{{
-                  $t('topBar.guide.description')
-                }}
-              </p>
-            </template>
-          </ElPopover>
-        </div>
-
-        <!-- 主题切换按钮 -->
-        <ArtIconButton
-          v-if="shouldShowThemeToggle"
-          @click="themeAnimation"
-          :icon="isDark ? 'ri:sun-fill' : 'ri:moon-line'"
-        />
-
-        <!-- 用户头像与菜单已移除：本应用没有本地账号体系，
-             身份由飞牛统一网关提供，个人中心/锁屏/退出登录都没有对应功能 -->
-      </div>
-    </div>
-
-    <!-- 标签页 -->
-    <ArtWorkTab />
-
-    <!-- 通知 -->
-    <ArtNotification v-model:value="showNotice" ref="notice" />
-  </div>
-</template>
 
 <script setup lang="ts">
   import { useI18n } from 'vue-i18n'
   import { useRouter } from 'vue-router'
   import { useFullscreen, useWindowSize } from '@vueuse/core'
-  import { LanguageEnum, MenuTypeEnum } from '@/enums/appEnum'
+  import type { LanguageEnum } from '@/enums/appEnum'
+  import { MenuTypeEnum } from '@/enums/appEnum'
   import { useSettingStore } from '@/store/modules/setting'
   import { useUserStore } from '@/store/modules/user'
   import { useMenuStore } from '@/store/modules/menu'
   import AppConfig from '@/config'
   import { languageOptions } from '@/locales'
   import { mittBus } from '@/utils/sys'
-  import { themeAnimation } from '@/utils/ui/animation'
   import { useCommon } from '@/hooks/core/useCommon'
   import { useHeaderBar } from '@/hooks/core/useHeaderBar'
 
@@ -210,11 +40,10 @@
     shouldShowChat,
     shouldShowLanguage,
     shouldShowSettings,
-    shouldShowThemeToggle,
     fastEnterMinWidth: headerBarFastEnterMinWidth
   } = useHeaderBar()
 
-  const { menuOpen, systemThemeColor, showSettingGuide, menuType, isDark, tabStyle } =
+  const { menuOpen, systemThemeColor, showSettingGuide, menuType, tabStyle } =
     storeToRefs(settingStore)
 
   const { language } = storeToRefs(userStore)
@@ -343,6 +172,172 @@
     mittBus.emit('openChat')
   }
 </script>
+
+<template>
+  <div
+    class="w-full bg-[var(--default-bg-color)]"
+    :class="[
+      tabStyle === 'tab-card' || tabStyle === 'tab-google' ? 'mb-5 max-sm:mb-3 !bg-box' : ''
+    ]"
+  >
+    <div
+      class="relative box-border flex-b h-15 leading-15 select-none"
+      :class="[
+        tabStyle === 'tab-card' || tabStyle === 'tab-google'
+          ? 'border-b border-[var(--art-card-border)]'
+          : ''
+      ]"
+    >
+      <div class="flex-c flex-1 min-w-0 leading-15" style="display: flex">
+        <!-- 系统信息  -->
+        <div v-if="isTopMenu" class="flex-c c-p" @click="toHome">
+          <ArtLogo class="pl-4.5" />
+          <p v-if="width >= 1400" class="my-0 mx-2 ml-2 text-lg">
+            {{ AppConfig.systemInfo.name }}
+          </p>
+        </div>
+
+        <ArtLogo
+          class="!hidden pl-3.5 overflow-hidden align-[-0.15em] fill-current"
+          @click="toHome"
+        />
+
+        <!-- 菜单按钮 -->
+        <ArtIconButton
+          v-if="isLeftMenu && shouldShowMenuButton"
+          icon="ri:menu-2-fill"
+          class="ml-3 max-sm:ml-[7px]"
+          @click="visibleMenu"
+        />
+
+        <!-- 刷新按钮 -->
+        <ArtIconButton
+          v-if="shouldShowRefreshButton"
+          icon="ri:refresh-line"
+          class="!ml-3 refresh-btn max-sm:!hidden"
+          :style="{ marginLeft: !isLeftMenu ? '10px' : '0' }"
+          @click="reload"
+        />
+
+        <!-- 快速入口 -->
+        <ArtFastEnter v-if="shouldShowFastEnter && width >= headerBarFastEnterMinWidth">
+          <ArtIconButton icon="ri:function-line" class="ml-3" />
+        </ArtFastEnter>
+
+        <!-- 面包屑 -->
+        <ArtBreadcrumb
+          v-if="(shouldShowBreadcrumb && isLeftMenu) || (shouldShowBreadcrumb && isDualMenu)"
+        />
+
+        <!-- 顶部菜单 -->
+        <ArtHorizontalMenu v-if="isTopMenu" :list="menuList" />
+
+        <!-- 混合菜单-顶部 -->
+        <ArtMixedMenu v-if="isTopLeftMenu" :list="menuList" />
+      </div>
+
+      <div class="flex-c gap-2.5">
+        <!-- 搜索 -->
+        <div
+          v-if="shouldShowGlobalSearch"
+          class="flex-cb w-40 h-9 px-2.5 c-p border border-g-400 rounded-custom-sm max-md:!hidden"
+          @click="openSearchDialog"
+        >
+          <div class="flex-c">
+            <ArtSvgIcon icon="ri:search-line" class="text-sm text-g-500" />
+            <span class="ml-1 text-xs font-normal text-g-500">{{ $t('topBar.search.title') }}</span>
+          </div>
+          <div class="flex-c h-5 px-1.5 text-g-500/80 border border-g-400 rounded">
+            <ArtSvgIcon v-if="isWindows" icon="vaadin:ctrl-a" class="text-sm" />
+            <ArtSvgIcon v-else icon="ri:command-fill" class="text-xs" />
+            <span class="ml-0.5 text-xs">k</span>
+          </div>
+        </div>
+
+        <!-- 全屏按钮 -->
+        <ArtIconButton
+          v-if="shouldShowFullscreen"
+          :icon="isFullscreen ? 'ri:fullscreen-exit-line' : 'ri:fullscreen-fill'"
+          :class="!isFullscreen ? 'full-screen-btn' : 'exit-full-screen-btn'"
+          class="ml-3 max-md:!hidden"
+          @click="toggleFullScreen"
+        />
+
+        <!-- 国际化按钮 -->
+        <ElDropdown
+          v-if="shouldShowLanguage"
+          popper-class="langDropDownStyle"
+          @command="changeLanguage"
+        >
+          <ArtIconButton icon="ri:translate-2" class="language-btn text-[19px]" />
+          <template #dropdown>
+            <ElDropdownMenu>
+              <div v-for="item in languageOptions" :key="item.value" class="lang-btn-item">
+                <ElDropdownItem
+                  :command="item.value"
+                  :class="{ 'is-selected': locale === item.value }"
+                >
+                  <span class="menu-txt">{{ item.label }}</span>
+                  <ArtSvgIcon v-if="locale === item.value" icon="ri:check-fill" />
+                </ElDropdownItem>
+              </div>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
+
+        <!-- 通知按钮 -->
+        <ArtIconButton
+          v-if="shouldShowNotification"
+          icon="ri:notification-2-line"
+          class="notice-button relative"
+          @click="visibleNotice"
+        >
+          <div class="absolute top-2 right-2 size-1.5 !bg-danger rounded-full" />
+        </ArtIconButton>
+
+        <!-- 聊天按钮 -->
+        <ArtIconButton
+          v-if="shouldShowChat"
+          icon="ri:message-3-line"
+          class="chat-button relative"
+          @click="openChat"
+        >
+          <div class="breathing-dot absolute top-2 right-2 size-1.5 !bg-success rounded-full" />
+        </ArtIconButton>
+
+        <!-- 设置按钮 -->
+        <div v-if="shouldShowSettings">
+          <ElPopover :visible="showSettingGuide" placement="bottom-start" :width="190" :offset="0">
+            <template #reference>
+              <div class="flex-cc">
+                <ArtIconButton icon="ri:settings-line" class="setting-btn" @click="openSetting" />
+              </div>
+            </template>
+            <template #default>
+              <p>
+                {{ $t('topBar.guide.title')
+                }}<span :style="{ color: systemThemeColor }"> {{ $t('topBar.guide.theme') }} </span
+                >、
+                <span :style="{ color: systemThemeColor }"> {{ $t('topBar.guide.menu') }} </span>{{
+                  $t('topBar.guide.description')
+                }}
+              </p>
+            </template>
+          </ElPopover>
+        </div>
+
+        <!-- 用户头像与菜单已移除：本应用没有本地账号体系，
+             身份由飞牛统一网关提供，个人中心/锁屏/退出登录都没有对应功能 -->
+      </div>
+    </div>
+
+    <!-- 标签页 -->
+    <ArtWorkTab />
+
+    <!-- 通知 -->
+    <ArtNotification ref="notice" v-model:value="showNotice" />
+  </div>
+</template>
 
 <style lang="scss" scoped>
   /* Custom animations */

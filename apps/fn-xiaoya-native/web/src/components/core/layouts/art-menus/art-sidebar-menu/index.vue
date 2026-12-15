@@ -1,136 +1,4 @@
 <!-- 左侧菜单 或 双列菜单 -->
-<template>
-  <div
-    class="layout-sidebar"
-    v-if="showLeftMenu || isDualMenu"
-    :class="{ 'no-border': menuList.length === 0 }"
-  >
-    <!-- 双列菜单（左侧） -->
-    <div
-      v-if="isDualMenu"
-      class="dual-menu-left"
-      :style="{ width: dualMenuShowText ? '80px' : '64px', background: getMenuTheme.background }"
-    >
-      <ArtLogo class="logo" @click="navigateToHome" />
-
-      <ElScrollbar style="height: calc(100% - 135px)">
-        <ul>
-          <li v-for="menu in firstLevelMenus" :key="menu.path" @click="handleMenuJump(menu, true)">
-            <ElTooltip
-              class="box-item"
-              effect="dark"
-              :content="$t(menu.meta.title)"
-              placement="right"
-              :offset="15"
-              :hide-after="0"
-              :disabled="dualMenuShowText"
-            >
-              <div
-                :class="{
-                  'is-active': menu.meta.isFirstLevel
-                    ? menu.path === route.path
-                    : menu.path === firstLevelMenuPath
-                }"
-                :style="{
-                  height: dualMenuShowText ? '60px' : '46px'
-                }"
-              >
-                <ArtSvgIcon
-                  class="menu-icon text-g-700 dark:text-g-800"
-                  :icon="menu.meta.icon"
-                  :style="{
-                    marginBottom: dualMenuShowText ? '5px' : '0'
-                  }"
-                />
-                <span v-if="dualMenuShowText" class="text-md text-g-700">
-                  {{ $t(menu.meta.title) }}
-                </span>
-                <div v-if="menu.meta.showBadge" class="art-badge art-badge-dual" />
-              </div>
-            </ElTooltip>
-          </li>
-        </ul>
-      </ElScrollbar>
-
-      <ArtIconButton
-        class="switch-btn size-10"
-        icon="ri:arrow-left-right-fill"
-        @click="toggleDualMenuMode"
-      />
-    </div>
-
-    <!-- 左侧菜单 || 双列菜单（右侧） -->
-    <div
-      v-show="menuList.length > 0"
-      class="menu-left"
-      :class="`menu-left-${getMenuTheme.theme} menu-left-${!menuOpen ? 'close' : 'open'}`"
-      :style="{
-        background: getMenuTheme.background,
-        width: isDualMenuCollapsed ? MENU_CLOSE_WIDTH : undefined
-      }"
-    >
-      <!-- Logo、系统名称 -->
-      <div
-        class="header"
-        @click="navigateToHome"
-        :style="{
-          background: getMenuTheme.background
-        }"
-      >
-        <ArtLogo v-if="!isDualMenu" class="logo" />
-
-        <p
-          :class="{ 'is-dual-menu-name': isDualMenu }"
-          :style="{
-            color: getMenuTheme.systemNameColor,
-            opacity: !menuOpen ? 0 : 1
-          }"
-        >
-          {{ AppConfig.systemInfo.name }}
-        </p>
-      </div>
-      <ElScrollbar :style="scrollbarStyle">
-        <ElMenu
-          :class="'el-menu-' + getMenuTheme.theme"
-          :collapse="!menuOpen"
-          :default-active="routerPath"
-          :text-color="getMenuTheme.textColor"
-          :unique-opened="uniqueOpened"
-          :background-color="getMenuTheme.background"
-          :default-openeds="defaultOpenedMenus"
-          :popper-class="`menu-left-popper menu-left-${getMenuTheme.theme}-popper`"
-          :show-timeout="50"
-          :hide-timeout="50"
-        >
-          <SidebarSubmenu
-            :list="menuList"
-            :isMobile="isMobileMode"
-            :theme="getMenuTheme"
-            @close="handleMenuClose"
-          />
-        </ElMenu>
-      </ElScrollbar>
-
-      <!-- 双列菜单右侧折叠按钮 -->
-      <div class="dual-menu-collapse-btn" v-if="isDualMenu" @click="toggleMenuVisibility">
-        <ArtSvgIcon
-          class="text-g-500/70"
-          :icon="menuOpen ? 'ri:arrow-left-wide-fill' : 'ri:arrow-right-wide-fill'"
-        />
-      </div>
-
-      <div
-        class="menu-model"
-        @click="toggleMenuVisibility"
-        :style="{
-          opacity: !menuOpen ? 0 : 1,
-          transform: showMobileModal ? 'scale(1)' : 'scale(0)'
-        }"
-      />
-    </div>
-  </div>
-</template>
-
 <script setup lang="ts">
   import AppConfig from '@/config'
   import { useSettingStore } from '@/store/modules/setting'
@@ -140,6 +8,7 @@
   import { handleMenuJump } from '@/utils/navigation'
   import SidebarSubmenu from './widget/SidebarSubmenu.vue'
   import { useCommon } from '@/hooks/core/useCommon'
+  import { themeAnimation } from '@/utils/ui/animation'
   import { useWindowSize, useTimeoutFn } from '@vueuse/core'
 
   defineOptions({ name: 'ArtSidebarMenu' })
@@ -152,8 +21,18 @@
   const router = useRouter()
   const settingStore = useSettingStore()
 
-  const { getMenuOpenWidth, menuType, uniqueOpened, dualMenuShowText, menuOpen, getMenuTheme } =
-    storeToRefs(settingStore)
+  const {
+    getMenuOpenWidth,
+    menuType,
+    uniqueOpened,
+    dualMenuShowText,
+    menuOpen,
+    getMenuTheme,
+    isDark
+  } = storeToRefs(settingStore)
+
+  /** 下一次点击会切到哪个主题：按钮上直接写出结果，不用用户猜。 */
+  const nextThemeLabel = computed(() => (isDark.value ? '浅色模式' : '深色模式'))
 
   // 组件内部状态
   const defaultOpenedMenus = ref<string[]>([])
@@ -228,7 +107,8 @@
 
     return {
       transform: 'translateY(0)',
-      height: 'calc(100% - 60px)',
+      // 60px 标题区 + 48px 底部主题按钮
+      height: 'calc(100% - 108px)',
       transition: 'transform 0.3s ease'
     }
   })
@@ -348,8 +228,198 @@
   })
 </script>
 
+<template>
+  <div
+    v-if="showLeftMenu || isDualMenu"
+    class="layout-sidebar"
+    :class="{ 'no-border': menuList.length === 0 }"
+  >
+    <!-- 双列菜单（左侧） -->
+    <div
+      v-if="isDualMenu"
+      class="dual-menu-left"
+      :style="{ width: dualMenuShowText ? '80px' : '64px', background: getMenuTheme.background }"
+    >
+      <ArtLogo class="logo" @click="navigateToHome" />
+
+      <ElScrollbar style="height: calc(100% - 135px)">
+        <ul>
+          <li v-for="menu in firstLevelMenus" :key="menu.path" @click="handleMenuJump(menu, true)">
+            <ElTooltip
+              class="box-item"
+              effect="dark"
+              :content="$t(menu.meta.title)"
+              placement="right"
+              :offset="15"
+              :hide-after="0"
+              :disabled="dualMenuShowText"
+            >
+              <div
+                :class="{
+                  'is-active': menu.meta.isFirstLevel
+                    ? menu.path === route.path
+                    : menu.path === firstLevelMenuPath
+                }"
+                :style="{
+                  height: dualMenuShowText ? '60px' : '46px'
+                }"
+              >
+                <ArtSvgIcon
+                  class="menu-icon text-g-700 dark:text-g-800"
+                  :icon="menu.meta.icon"
+                  :style="{
+                    marginBottom: dualMenuShowText ? '5px' : '0'
+                  }"
+                />
+                <span v-if="dualMenuShowText" class="text-md text-g-700">
+                  {{ $t(menu.meta.title) }}
+                </span>
+                <div v-if="menu.meta.showBadge" class="art-badge art-badge-dual" />
+              </div>
+            </ElTooltip>
+          </li>
+        </ul>
+      </ElScrollbar>
+
+      <ArtIconButton
+        class="switch-btn size-10"
+        icon="ri:arrow-left-right-fill"
+        @click="toggleDualMenuMode"
+      />
+    </div>
+
+    <!-- 左侧菜单 || 双列菜单（右侧） -->
+    <div
+      v-show="menuList.length > 0"
+      class="menu-left"
+      :class="`menu-left-${getMenuTheme.theme} menu-left-${!menuOpen ? 'close' : 'open'}`"
+      :style="{
+        background: getMenuTheme.background,
+        width: isDualMenuCollapsed ? MENU_CLOSE_WIDTH : undefined
+      }"
+    >
+      <!-- Logo、系统名称 -->
+      <div
+        class="header"
+        :style="{
+          background: getMenuTheme.background
+        }"
+        @click="navigateToHome"
+      >
+        <ArtLogo v-if="!isDualMenu" class="logo" />
+
+        <p
+          :class="{ 'is-dual-menu-name': isDualMenu }"
+          :style="{
+            color: getMenuTheme.systemNameColor,
+            opacity: !menuOpen ? 0 : 1
+          }"
+        >
+          {{ AppConfig.systemInfo.name }}
+        </p>
+      </div>
+      <ElScrollbar :style="scrollbarStyle">
+        <ElMenu
+          :class="`el-menu-${getMenuTheme.theme}`"
+          :collapse="!menuOpen"
+          :default-active="routerPath"
+          :text-color="getMenuTheme.textColor"
+          :unique-opened="uniqueOpened"
+          :background-color="getMenuTheme.background"
+          :default-openeds="defaultOpenedMenus"
+          :popper-class="`menu-left-popper menu-left-${getMenuTheme.theme}-popper`"
+          :show-timeout="50"
+          :hide-timeout="50"
+        >
+          <SidebarSubmenu
+            :list="menuList"
+            :is-mobile="isMobileMode"
+            :theme="getMenuTheme"
+            @close="handleMenuClose"
+          />
+        </ElMenu>
+      </ElScrollbar>
+
+      <!-- 双列菜单右侧折叠按钮 -->
+      <div v-if="isDualMenu" class="dual-menu-collapse-btn" @click="toggleMenuVisibility">
+        <ArtSvgIcon
+          class="text-g-500/70"
+          :icon="menuOpen ? 'ri:arrow-left-wide-fill' : 'ri:arrow-right-wide-fill'"
+        />
+      </div>
+
+      <!--
+        主题切换放在侧栏底部：它属于「界面外观」，跟菜单在同一个视觉区，
+        不必让用户去顶栏右侧找。折叠时只留图标（悬停给名称），展开时
+        图标 + 下一次切换到的主题名，一眼知道点下去会变成什么。
+      -->
+      <div class="menu-theme" :class="{ 'is-close': !menuOpen }" @click="themeAnimation">
+        <ElTooltip :disabled="menuOpen" :content="nextThemeLabel" placement="right" :offset="12">
+          <div class="menu-theme__inner" :style="{ color: getMenuTheme.textColor }">
+            <ArtSvgIcon class="menu-theme__icon" :icon="isDark ? 'ri:sun-fill' : 'ri:moon-line'" />
+            <span v-if="menuOpen" class="menu-theme__label">{{ nextThemeLabel }}</span>
+          </div>
+        </ElTooltip>
+      </div>
+
+      <div
+        class="menu-model"
+        :style="{
+          opacity: !menuOpen ? 0 : 1,
+          transform: showMobileModal ? 'scale(1)' : 'scale(0)'
+        }"
+        @click="toggleMenuVisibility"
+      />
+    </div>
+  </div>
+</template>
+
 <style lang="scss" scoped>
   @use './style';
+
+  .menu-theme {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    align-items: center;
+    height: 48px;
+    padding: 0 20px;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.2s;
+
+    &:hover {
+      background: rgb(127 127 127 / 12%);
+    }
+
+    // 折叠后只剩图标：居中，宽度与折叠菜单一致
+    &.is-close {
+      justify-content: center;
+      padding: 0;
+    }
+
+    &__inner {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      min-width: 0;
+    }
+
+    &__icon {
+      flex-shrink: 0;
+      font-size: 18px;
+    }
+
+    &__label {
+      overflow: hidden;
+      font-size: 13px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      opacity: 0.85;
+    }
+  }
 </style>
 
 <style lang="scss">

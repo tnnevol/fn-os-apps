@@ -6,102 +6,8 @@
   应用加入 docker 组后拥有的权限接近 root，这条边界必须由后端守，
   前端只负责不提供越界入口。
 -->
-<template>
-  <div class="alist">
-    <GlassPanel title="运行状态" description="容器由本应用的固定 Compose 项目管理">
-      <template #header>
-        <ElButton size="small" :loading="loading" @click="load()">刷新</ElButton>
-      </template>
-
-      <ElDescriptions :column="2" size="small" border>
-        <ElDescriptionsItem label="状态">
-          <ElTag :type="status?.running ? 'success' : 'info'" effect="light" size="small">
-            {{ status?.running ? '运行中' : status?.exists ? '已停止' : '未创建' }}
-          </ElTag>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="镜像">{{ status?.image || image || '—' }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="详细状态">{{ status?.statusText || '—' }}</ElDescriptionsItem>
-        <ElDescriptionsItem label="端口">
-          <span v-if="status?.ports?.length">{{ status.ports.join('，') }}</span>
-          <span v-else>—</span>
-        </ElDescriptionsItem>
-      </ElDescriptions>
-
-      <div class="alist__actions">
-        <ElButton
-          type="primary"
-          :loading="acting"
-          :disabled="status?.running"
-          @click="act('start')"
-        >
-          启动
-        </ElButton>
-        <ElButton :loading="acting" :disabled="!status?.running" @click="act('stop')"
-          >停止</ElButton
-        >
-        <!--
-          打开入口紧跟「停止」：它和启停一样是"对当前容器做的事"，
-          放在最右侧、又需要先看状态，反而不连贯。
-          不再写 http://NAS地址:5678 这类占位文本：地址可推导，
-          走统一网关后也不该让用户去拼端口。
-        -->
-        <ElDropdown
-          split-button
-          type="primary"
-          :disabled="!openEntries.length"
-          @click="openFirst"
-          @command="openEntry"
-        >
-          <span class="alist__open-label">打开</span>
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem v-for="item in openEntries" :key="item.key" :command="item.key">
-                {{ item.label }}
-              </ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
-        <!--
-          重启需要已有容器：未创建时点击只会拿到 Docker 的
-          「No such container」错误。与「停止」「打开」保持一致地禁用，
-          避免用户点一个注定失败的按钮。
-        -->
-        <ElButton :loading="acting" :disabled="!status?.exists" @click="act('restart')"
-          >重启</ElButton
-        >
-        <ElButton :loading="acting" @click="act('update')">更新</ElButton>
-        <span class="alist__open-hint">{{ openHint }}</span>
-      </div>
-    </GlassPanel>
-
-    <GlassPanel title="容器日志" description="只读取最近 200 行，避免大日志拖慢页面">
-      <template #header>
-        <div class="alist__log-controls">
-          <ElSelect v-model="autoRefresh" size="small" class="alist__interval">
-            <ElOption
-              v-for="opt in REFRESH_OPTIONS"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </ElSelect>
-          <ElButton size="small" :loading="logsLoading" @click="loadLogs()">刷新日志</ElButton>
-        </div>
-      </template>
-      <pre class="alist__logs">{{ logDisplay }}</pre>
-      <!--
-        「可查看应用日志」是容器日志页里最常出现的一句提示。它是句文字，
-        用户还得自己去菜单里找，所以在下面直接给一个入口。
-      -->
-      <p v-if="showAppLogLink" class="alist__log-link">
-        <ElLink type="primary" :underline="false" @click="goAppLog">打开应用日志</ElLink>
-      </p>
-    </GlassPanel>
-  </div>
-</template>
-
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, ref } from 'vue'
+  import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
@@ -172,6 +78,15 @@
   const loading = ref(false)
   const acting = ref(false)
   const logsLoading = ref(false)
+  /**
+   * 新日志到达时滚动到底部。
+   *
+   * 默认开：容器日志以「看最新一行」为主（启动失败原因往往在末尾）。
+   * 关掉后可以停在某段历史日志上，不被定时刷新顶走。
+   */
+  const autoScroll = ref(true)
+  const logsEl = ref<HTMLElement>()
+
   /** 后端报告的「日志暂不可用」原因；非空时不展示空白 */
   const logsUnavailable = ref('')
   const logsReason = ref('')
@@ -274,6 +189,10 @@
       const message = error instanceof Error ? error.message : String(error)
       logs.value = `（无法读取日志：${message}）`
     } finally {
+      // 先贴底再收 loading：否则按钮回弹与滚动错开，看起来会闪一下
+      await nextTick()
+      const el = logsEl.value
+      if (el && autoScroll.value) el.scrollTop = el.scrollHeight
       logsInFlight = false
       if (!silent) logsLoading.value = false
     }
@@ -345,6 +264,105 @@
   })
 </script>
 
+<template>
+  <div class="alist">
+    <GlassPanel title="运行状态" description="容器由本应用的固定 Compose 项目管理">
+      <template #header>
+        <ElButton size="small" :loading="loading" @click="load()"> 刷新 </ElButton>
+      </template>
+
+      <ElDescriptions :column="2" size="small" border>
+        <ElDescriptionsItem label="状态">
+          <ElTag :type="status?.running ? 'success' : 'info'" effect="light" size="small">
+            {{ status?.running ? '运行中' : status?.exists ? '已停止' : '未创建' }}
+          </ElTag>
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="镜像">
+          {{ status?.image || image || '—' }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="详细状态">
+          {{ status?.statusText || '—' }}
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="端口">
+          <span v-if="status?.ports?.length">{{ status.ports.join('，') }}</span>
+          <span v-else>—</span>
+        </ElDescriptionsItem>
+      </ElDescriptions>
+
+      <div class="alist__actions">
+        <ElButton
+          type="primary"
+          :loading="acting"
+          :disabled="status?.running"
+          @click="act('start')"
+        >
+          启动
+        </ElButton>
+        <ElButton :loading="acting" :disabled="!status?.running" @click="act('stop')">
+          停止
+        </ElButton>
+        <!--
+          打开入口紧跟「停止」：它和启停一样是"对当前容器做的事"，
+          放在最右侧、又需要先看状态，反而不连贯。
+          不再写 http://NAS地址:5678 这类占位文本：地址可推导，
+          走统一网关后也不该让用户去拼端口。
+        -->
+        <ElDropdown
+          split-button
+          type="primary"
+          :disabled="!openEntries.length"
+          @click="openFirst"
+          @command="openEntry"
+        >
+          <span class="alist__open-label">打开</span>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <ElDropdownItem v-for="item in openEntries" :key="item.key" :command="item.key">
+                {{ item.label }}
+              </ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
+        <!--
+          重启需要已有容器：未创建时点击只会拿到 Docker 的
+          「No such container」错误。与「停止」「打开」保持一致地禁用，
+          避免用户点一个注定失败的按钮。
+        -->
+        <ElButton :loading="acting" :disabled="!status?.exists" @click="act('restart')">
+          重启
+        </ElButton>
+        <ElButton :loading="acting" @click="act('update')"> 更新 </ElButton>
+        <span class="alist__open-hint">{{ openHint }}</span>
+      </div>
+    </GlassPanel>
+
+    <GlassPanel title="容器日志" description="只读取最近 200 行，避免大日志拖慢页面">
+      <template #header>
+        <div class="alist__log-controls">
+          <ElCheckbox v-model="autoScroll" size="small"> 新日志滚动触底 </ElCheckbox>
+          <ElSelect v-model="autoRefresh" size="small" class="alist__interval">
+            <ElOption
+              v-for="opt in REFRESH_OPTIONS"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </ElSelect>
+          <ElButton size="small" :loading="logsLoading" @click="loadLogs()"> 刷新日志 </ElButton>
+        </div>
+      </template>
+      <pre ref="logsEl" class="alist__logs">{{ logDisplay }}</pre>
+      <!--
+        「可查看应用日志」是容器日志页里最常出现的一句提示。它是句文字，
+        用户还得自己去菜单里找，所以在下面直接给一个入口。
+      -->
+      <p v-if="showAppLogLink" class="alist__log-link">
+        <ElLink type="primary" :underline="false" @click="goAppLog"> 打开应用日志 </ElLink>
+      </p>
+    </GlassPanel>
+  </div>
+</template>
+
 <style lang="scss" scoped>
   .alist {
     &__log-link {
@@ -358,6 +376,7 @@
 
     &__log-controls {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       align-items: center;
     }
