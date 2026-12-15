@@ -29,6 +29,7 @@ import { badRequest, conflict, notFound } from '../http/respond.mjs'
 import { extractWithGlue } from '../docker/manager.mjs'
 import { embyConfigDir, ensureDirs, isDev, mediaRoot, stateDir, tempDir, xiaoyaMediaDir } from '../paths.mjs'
 import { resolveMediaDir } from '../trim/media-dir.mjs'
+import { metadataDownloadUrl } from '../alist/connectivity.mjs'
 
 const LOG_LIMIT = 400
 const MAX_TASKS_KEPT = 50
@@ -498,7 +499,13 @@ async function downloadStage(task, pkg) {
     return
   }
 
-  const url = `${alistBaseUrl()}/d/${encodeURIComponent('元数据')}/${encodeURIComponent(pkg.name)}`
+  /*
+   * 必须走 metadataDownloadUrl：强制登录开启时 /d/ 需要 ?sign=md5(guestpass)，
+   * 否则小雅会返回登录页（约 90 KB 的 HTML），体积校验虽然能拦住，
+   * 但用户只会看到「下载内容异常」而不是真正原因。
+   * 这里原来自己拼 URL，漏掉了签名。
+   */
+  const url = metadataDownloadUrl(pkg.name, alistBaseUrl())
   log(task, `下载地址：${url}`)
 
   const existing = sizeOf(partial)

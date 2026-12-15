@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { requireAdmin } from '../http/auth.mjs'
 import { badRequest, ok } from '../http/respond.mjs'
-import { describeFields, isConfigured, readConfig, writeConfig, writeSwitches } from '../config/store.mjs'
+import { describeFields, isConfigured, readConfig, writeConfig, writeFolderType, writeSwitches } from '../config/store.mjs'
 import {
   ALIST_ACTIONS,
   alistAction,
@@ -25,6 +25,7 @@ import { create115Qr, createAlipanQr, DEFAULT_QRCODE_APP, poll115Qr, pollAlipanQ
 import { createOpenTokenQr, pollOpenTokenQr } from '../auth/open-token.mjs'
 import { createFolder as createAliyunFolder, listFolders, resetTokenCache } from '../auth/aliyun-fs.mjs'
 import { checkAllCredentials } from '../auth/health-check.mjs'
+import { transferDriveType } from '../auth/aliyun-fs.mjs'
 import { appDest, configDir, isDev, mediaRoot, pkgVar, tempDir } from '../paths.mjs'
 import { CLEANER_MODES, readCleanerConfig, runCleaner, writeCleanerConfig } from '../alist/cleaner.mjs'
 import { metadataDownloadUrl, probeConnectivity } from '../alist/connectivity.mjs'
@@ -279,6 +280,26 @@ export function registerRoutes(router) {
     if (values !== undefined) {
       if (typeof values !== 'object' || values === null) throw badRequest('values 必须是对象', '请刷新页面后重试')
       result.push(writeConfig(values))
+      /*
+       * 转存目录与 folder_type.txt 必须成对更新。
+       *
+       * 面板列目录走的是资源库，但用户也可能手工填一个备份盘里的 id；
+       * 小雅只按 folder_type.txt 决定去哪个盘找，写错会报
+       * `NotFound.ParentFileId` 并让 /d/ 下载跳到异常提示图。
+       */
+      if (typeof values.transferFolderId === 'string' && values.transferFolderId.trim() !== '') {
+        /*
+         * 取盘类型需要访问阿里云盘；令牌暂时失效不该让「填目录 ID」这种
+         * 纯本地写入失败——目录 ID 本身已通过格式校验，盘类型缺失时
+         * 容器会按默认资源库处理（与面板列目录一致）。
+         */
+        try {
+          result.push(writeFolderType(await transferDriveType()))
+        }
+        catch {
+          // 取不到就沿用容器默认（资源库），不阻断保存
+        }
+      }
     }
     if (switches !== undefined) {
       if (typeof switches !== 'object' || switches === null) throw badRequest('switches 必须是对象', '请刷新页面后重试')
@@ -566,7 +587,7 @@ export function registerRoutes(router) {
     const head = fd.subarray(0, 64)
     const text = head.toString('utf8')
     const isHtml = /^\s*<(?:!doctype|html|head)/i.test(text)
-    const is7z = head[0] === 0x37 && head[1] === 0x7a && head[2] === 0xbc && head[3] === 0xaf
+    const is7z = head[0] === 0x37 && head[1] === 0x7A && head[2] === 0xBC && head[3] === 0xAF
     return ok({
       exists: true,
       size,

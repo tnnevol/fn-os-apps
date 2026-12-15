@@ -63,6 +63,25 @@ const fields = [
     },
   },
   {
+    key: 'tvTokenUrl',
+    file: 'open_tv_token_url.txt',
+    label: '阿里云盘 TV Token 换取地址',
+    kind: 'plain',
+    /*
+     * 上游脚本 5-5 安装 xiaoya-aliyuntvtoken_connector 后，会把这个地址
+     * 写进配置目录；容器检测到该文件就改用它刷新 Open Token，而不是
+     * 公共的 auth.xiaoya.pro。
+     *
+     * 地址必须是「容器内」可达的：小雅容器有自己的网络命名空间，
+     * 面板/宿主能访问不代表容器能访问。compose 里固定映射的 5678 之外，
+     * 连接器一般发布在宿主 34278，容器内应写 http://172.17.0.1:34278/...
+     */
+    validate: (v) => {
+      if (!/^https?:\/\/\S+$/.test(v)) return '换取地址必须以 http:// 或 https:// 开头'
+      return undefined
+    },
+  },
+  {
     key: 'transferFolderId',
     file: 'temp_transfer_folder_id.txt',
     label: '转存目录 folder id',
@@ -93,7 +112,7 @@ const fields = [
     file: 'uc_cookie.txt',
     label: 'UC Cookie',
     kind: SECRET,
-    validate: v => (/(__pus|__kp|__puus)=/.test(v) ? undefined : 'UC Cookie 格式不正确'),
+    validate: v => (/(?:__pus|__kp|__puus)=/.test(v) ? undefined : 'UC Cookie 格式不正确'),
   },
   {
     key: 'guestPassword',
@@ -245,6 +264,20 @@ export function writeConfig(patch) {
     updated.push(key)
   }
   return { updated, cleared }
+}
+
+/**
+ * 写入转存目录所在盘类型（`folder_type.txt`）。
+ *
+ * 小雅用它决定去资源库还是备份盘找转存目录。面板选的目录一定来自
+ * 同一张盘，这里保持一致；文件不参与面板展示，因此不进 fields 表。
+ *
+ * @param {'r'|'b'} type 盘类型：r 资源库，b 备份盘
+ * @returns {{updated: string[]}} 与 writeConfig 对齐的结果
+ */
+export function writeFolderType(type) {
+  writeAtomic('folder_type.txt', type, 0o644)
+  return { updated: ['folderType'] }
 }
 
 /**

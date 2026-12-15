@@ -7,7 +7,7 @@
  * 只验证「校验规则、路径边界、白名单」这些出错代价最高的逻辑。
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -573,4 +573,47 @@ test('任务引擎：formatBytes 与 freeBytes 可用（下载流程依赖它们
   const free = engine.freeBytes()
   assert.ok(free === null || typeof free === 'number')
   if (typeof free === 'number') assert.ok(free > 0)
+})
+
+test('元数据下载地址：强制登录开启时必须带签名', async () => {
+  const { readSign } = await import('../app/server/config/sign.mjs')
+  const { metadataDownloadUrl } = await import('../app/server/alist/connectivity.mjs')
+
+  // 打开强制登录并设置访问密码
+  writeFileSync(join(paths.configDir, 'guestlogin.txt'), '')
+  writeFileSync(join(paths.configDir, 'guestpass.txt'), 'testpass\n')
+
+  const sign = readSign()
+  assert.equal(sign.enabled, true, '强制登录开启后应启用签名')
+  assert.match(sign.query ?? '', /^\?sign=[0-9a-f]{32}$/)
+
+  const url = metadataDownloadUrl('all.mp4', 'http://127.0.0.1:5678')
+  assert.ok(url.includes(sign.query), '下载地址必须包含签名后缀')
+  assert.ok(url.includes(encodeURIComponent('元数据')))
+
+  // 关闭强制登录后不再签名
+  rmSync(join(paths.configDir, 'guestlogin.txt'), { force: true })
+  assert.equal(readSign().enabled, false)
+})
+
+test('转存目录盘类型：写入 folder_type.txt', async () => {
+  const { writeFolderType } = await import('../app/server/config/store.mjs')
+  const result = writeFolderType('r')
+  assert.deepEqual(result, { updated: ['folderType'] })
+  assert.equal(readFileSync(join(paths.configDir, 'folder_type.txt'), 'utf8'), 'r')
+
+  writeFolderType('b')
+  assert.equal(readFileSync(join(paths.configDir, 'folder_type.txt'), 'utf8'), 'b')
+})
+
+test('TV Token 换取地址：合法 http 地址可写入，非法值被拒绝', async () => {
+  const { writeConfig, readSecret } = await import('../app/server/config/store.mjs')
+
+  writeConfig({ tvTokenUrl: 'http://172.17.0.1:34278/oauth/alipan/token' })
+  assert.equal(readSecret('tvTokenUrl'), 'http://172.17.0.1:34278/oauth/alipan/token')
+
+  assert.throws(
+    () => writeConfig({ tvTokenUrl: '172.17.0.1:34278' }),
+    /必须以 http:\/\/ 或 https:\/\/ 开头/
+  )
 })
