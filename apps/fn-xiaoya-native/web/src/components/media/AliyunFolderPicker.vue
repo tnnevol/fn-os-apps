@@ -24,12 +24,14 @@
           class="folder-picker__refresh"
           @click="reload"
         >
-          <ElIcon><Refresh /></ElIcon>
+          <!--
+            loading 时 ElButton 会额外渲染一个转圈图标，但不会隐藏默认插槽，
+            于是静态 icon 和转圈会同时出现、叠在一起。加载中先不渲染原 icon。
+          -->
+          <ElIcon v-if="!loading"><Refresh /></ElIcon>
         </ElButton>
       </ElTooltip>
-      <ElButton size="small" type="primary" plain @click="createVisible = true">
-        新建文件夹
-      </ElButton>
+      <ElButton size="small" type="primary" plain @click="openCreate"> 新建文件夹 </ElButton>
     </div>
 
     <div
@@ -52,6 +54,27 @@
       当前路径对应的 ID：<code>{{ currentId }}</code>
       <ElButton link type="primary" size="small" @click="chooseCurrent">用这个目录</ElButton>
     </p>
+
+    <!--
+      新建文件夹。对话框模板此前缺失（只留了按钮与 submitCreate），
+      点按钮不会有任何反应。append-to-body：面板处于 overflow 容器内，
+      不挂到 body 会被裁掉。
+    -->
+    <ElDialog v-model="createVisible" title="新建文件夹" width="420px" append-to-body>
+      <p class="folder-picker__create-hint"> 将创建在「{{ breadcrumb }}」下 </p>
+      <ElInput
+        v-model="newName"
+        placeholder="文件夹名称"
+        maxlength="100"
+        show-word-limit
+        clearable
+        @keyup.enter="submitCreate"
+      />
+      <template #footer>
+        <ElButton @click="createVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="creating" @click="submitCreate">创建</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -111,6 +134,12 @@
   function chooseCurrent() {
     const current = path.value[path.value.length - 1]
     emit('picked', currentId.value, current?.name ?? '根目录')
+  }
+
+  /** 打开新建对话框；每次清空上次输入，避免残留。 */
+  function openCreate() {
+    newName.value = ''
+    createVisible.value = true
   }
 
   /** 在当前目录下新建文件夹，成功后刷新列表。 */
@@ -194,6 +223,12 @@
       font-size: 13px;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    &__create-hint {
+      margin: 0 0 10px;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
     }
 
     &__hint {
