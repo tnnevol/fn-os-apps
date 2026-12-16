@@ -334,14 +334,25 @@ function entries(path) {
  * 此时解压只会得到半成品，必须让用户先决定续传还是删除。
  */
 export function packagesStatus() {
+  const marked = readExtractedStore()
+  const history = extractedFromHistory()
+  const extractedNames = new Set([
+    ...Object.keys(marked),
+    ...history,
+  ])
   return PACKAGES.map((pkg) => {
     const archive = archivePathFor(pkg.name)
     const size = sizeOf(archive)
     const incomplete = existsSync(`${archive}.part`) || existsSync(`${archive}.aria2`)
     const targetRoot = mediaDirFor(pkg.target === 'config' ? 'config' : 'xiaoya')
-    const extracted = pkg.target === 'config'
-      ? entries(targetRoot).length > 0
-      : entries(targetRoot).length > 0
+    /*
+     * 「已解压」必须按包判断。
+     *
+     * 所有包解压到同一个 xiaoya 目录，之前用「目录非空」判断，
+     * 结果解压过任意一个包后，7 个包全部显示已解压（真机就是这么错的）。
+     * 现在读按包记录的解压标记，再用历史成功任务回填。
+     */
+    const extracted = extractedNames.has(pkg.name)
     return {
       name: pkg.name,
       label: pkg.label,
@@ -871,6 +882,58 @@ async function downloadStage(task, pkg) {
   }
 }
 
+/** 解压完成标记：按包记录，避免「共享目录非空 = 所有包都解压过」的误判。 */
+const extractedStoreFile = () => join(stateDir, 'metadata-extracted.json')
+
+/**
+ * 读取已解压包的标记。
+ *
+ * @returns {Record<string, {at: number}>} 包名 → 记录
+ */
+function readExtractedStore() {
+  try {
+    return JSON.parse(readFileSync(extractedStoreFile(), 'utf8'))
+  }
+  catch {
+    return {}
+  }
+}
+
+/**
+ * 标记某个包已成功解压。
+ *
+ * @param {string} name 包文件名
+ */
+function markExtracted(name) {
+  try {
+    const store = readExtractedStore()
+    store[name] = { at: Date.now() }
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(extractedStoreFile(), JSON.stringify(store, null, 2), { mode: 0o600 })
+  }
+  catch {
+    // 写不进标记不影响解压结果，只是下次状态会退回「已下载」
+  }
+}
+
+/**
+ * 从历史任务回填解压标记。
+ *
+ * 升级前没有这个标记文件，但任务列表里保留着成功记录；首次读取时
+ * 用它们补齐，用户不必为了状态重新解压一遍。
+ *
+ * @returns {Set<string>} 已解压包名集合
+ */
+function extractedFromHistory() {
+  const result = new Set()
+  for (const task of tasks.values()) {
+    if (task.status !== 'succeeded') continue
+    if (task.type !== 'extract' && task.type !== 'download_extract') continue
+    result.add(task.package)
+  }
+  return result
+}
+
 /** 本地哈希记录文件：跨任务比对，能发现文件被改写或损坏。 */
 const hashStoreFile = () => join(stateDir, 'archive-hashes.json')
 
@@ -1098,6 +1161,7 @@ async function extractStage(task, pkg) {
     patch(task, { progress: Math.round((done / batches.length) * 100) })
   }
 
+  markExtracted(pkg.name)
   log(task, `解压完成 → ${targetRoot}`)
   patch(task, { stage: 'extracted', progress: 100, message: '解压完成' })
 }

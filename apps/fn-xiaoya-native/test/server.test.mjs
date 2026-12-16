@@ -929,3 +929,16 @@ test('元数据目录：压缩包与解压目录落在授权根下的 temp/xiaoy
   assert.equal(existsSync(temp), true)
   assert.equal(existsSync(xiaoya), true)
 })
+
+test('元数据包状态：已解压按包判断，不被共享目录影响', async () => {
+  const { packagesStatus } = await import('../app/server/tasks/engine.mjs')
+  const marker = join(paths.stateDir, 'metadata-extracted.json')
+  writeFileSync(marker, JSON.stringify({ 'all.mp4': { at: Date.now() } }))
+
+  const list = packagesStatus()
+  const byName = Object.fromEntries(list.map(item => [item.name, item]))
+  assert.equal(byName['all.mp4'].extracted, true)
+  assert.equal(byName['json.mp4'].extracted, false, '未解压的包不能显示已解压')
+
+  rmSync(marker, { force: true })
+})
