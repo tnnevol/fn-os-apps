@@ -513,6 +513,34 @@ export function pollOpenTokenQr(sessionId: string) {
   })
 }
 
+/** TV Token 扫码会话（115 转存专用）。 */
+export interface TvTokenQr {
+  sessionId: string
+  qrContent: string
+  expiresIn: number
+}
+
+/** TV Token 扫码状态。 */
+export interface TvTokenPoll {
+  status: 'waiting' | 'expired' | 'cancelled' | 'success'
+  message: string
+}
+
+export function createTvTokenQr() {
+  return request.post<ApiEnvelope<TvTokenQr>>({ url: '/api/auth/tv-token/qrcode' })
+}
+
+export function pollTvTokenQr(sessionId: string) {
+  return request.get<ApiEnvelope<TvTokenPoll>>({
+    url: `/api/auth/tv-token/qrcode/${sessionId}`
+  })
+}
+
+/** 当前 Open Token 来源：tv = TV 扫码，bridge = 公共桥。 */
+export function fetchOpenTokenMode() {
+  return request.get<ApiEnvelope<{ mode: 'tv' | 'bridge' }>>({ url: '/api/auth/open-token/mode' })
+}
+
 export function fetchAliyunFolders(parent = 'root') {
   return request.get<ApiEnvelope<{ items: AliyunFolder[] }>>({
     url: '/api/auth/alipan/folders',

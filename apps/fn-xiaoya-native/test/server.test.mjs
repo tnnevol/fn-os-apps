@@ -942,3 +942,23 @@ test('元数据包状态：已解压按包判断，不被共享目录影响', as
 
   rmSync(marker, { force: true })
 })
+
+test('TV Token 模式：ensureTvTokenEndpoint 不覆盖扫码写入的地址', async () => {
+  const tv = await import('../app/server/auth/tv-token.mjs')
+  const manager = await import('../app/server/docker/manager.mjs')
+  const modeFile = join(paths.configDir, 'open_token_mode.txt')
+  const urlFile = join(paths.configDir, 'open_tv_token_url.txt')
+  mkdirSync(paths.configDir, { recursive: true })
+
+  tv.writeOpenTokenMode('tv')
+  writeFileSync(urlFile, `${tv.TV_TOKEN_ENDPOINT}\n`)
+
+  const decision = await manager.ensureTvTokenEndpoint({})
+  assert.equal(decision.usedTvToken, true)
+  assert.equal(decision.endpoint, tv.TV_TOKEN_ENDPOINT)
+  assert.equal(readFileSync(urlFile, 'utf8').trim(), tv.TV_TOKEN_ENDPOINT)
+
+  tv.writeOpenTokenMode('bridge')
+  rmSync(modeFile, { force: true })
+  rmSync(urlFile, { force: true })
+})

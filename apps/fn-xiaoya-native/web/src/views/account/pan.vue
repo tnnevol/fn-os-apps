@@ -21,12 +21,15 @@
     create115Qr,
     createAlipanQr,
     createOpenTokenQr,
+    createTvTokenQr,
     fetch115Apps,
     fetchConfig,
+    fetchOpenTokenMode,
     fetchCredentialHealth,
     poll115Qr,
     pollAlipanQr,
     pollOpenTokenQr,
+    pollTvTokenQr,
     saveConfig,
     type AllCredentialsHealth,
     type ConfigState,
@@ -36,6 +39,8 @@
   defineOptions({ name: 'AccountPan' })
 
   const config = ref<ConfigState>({ values: {}, secrets: {}, switches: {} })
+  /** Open Token 来源：tv 表示已用 TV 扫码（115 转存可用） */
+  const openTokenMode = ref<'tv' | 'bridge'>('bridge')
 
   /* ── 可编辑字段（表格预览 / 双击编辑） ─────────────── */
 
@@ -186,6 +191,20 @@
     polling: false,
     done: false
   })
+
+  /** TV Token 扫码（115 转存）状态。 */
+  const tv = reactive({
+    dialog: false,
+    qr: '' as string,
+    sessionId: '',
+    status: 'waiting',
+    message: '',
+    loading: false,
+    polling: false,
+    done: false
+  })
+
+  const tvStatusText = computed(() => tv.message || STATUS_TEXT[tv.status] || tv.status)
 
   const STATUS_TEXT: Record<string, string> = {
     waiting: '等待扫码',
@@ -461,6 +480,69 @@
     return row.healthKey ? health.value?.[row.healthKey] : undefined
   }
 
+  /* ── TV Token 扫码 ─────────────────────────────────── */
+
+  /**
+   * 打开 TV Token 扫码对话框并生成二维码。
+   *
+   * 与普通 Open Token 的区别：TV 端 token 带写权限，115 转存
+   * （AliyundriveShare2Pan115）必须用它；普通桥 token 会在容器启动时
+   * 报 AccessTokenInvalid。
+   */
+  async function openTvDialog() {
+    tv.dialog = true
+    await startTv()
+  }
+
+  async function startTv() {
+    tv.loading = true
+    tv.done = false
+    tv.status = 'waiting'
+    tv.message = ''
+    try {
+      const res = await createTvTokenQr()
+      tv.qr = res.data.qrContent
+      tv.sessionId = res.data.sessionId
+    } catch (error) {
+      tv.message = error instanceof Error ? error.message : String(error)
+    } finally {
+      tv.loading = false
+    }
+  }
+
+  async function pollTv() {
+    if (tv.sessionId === '' || tv.done || tv.polling) return
+    tv.polling = true
+    try {
+      const res = await pollTvTokenQr(tv.sessionId)
+      tv.status = res.data.status
+      tv.message = res.data.message
+      if (res.data.status === 'success') {
+        tv.done = true
+        tv.sessionId = ''
+        ElMessage.success('TV Token 已写入，小雅正在重启')
+        await loadConfig()
+        setTimeout(() => void loadHealth(), 20_000)
+      }
+      if (res.data.status === 'expired' || res.data.status === 'cancelled') {
+        tv.sessionId = ''
+      }
+    } catch {
+      // 错误提示由 HTTP 层统一弹出
+    } finally {
+      tv.polling = false
+    }
+  }
+
+  function closeTv() {
+    tv.dialog = false
+    tv.sessionId = ''
+    tv.qr = ''
+    tv.done = false
+    tv.status = 'waiting'
+    tv.message = ''
+  }
+
   /* ── 轮询 ───────────────────────────────────────────── */
 
   // 扫码确认是异步的（用户可能过一会儿才在手机上点确认），
@@ -469,6 +551,12 @@
 
   onMounted(async () => {
     await loadConfig()
+    try {
+      const mode = await fetchOpenTokenMode()
+      openTokenMode.value = mode.data.mode
+    } catch {
+      openTokenMode.value = 'bridge'
+    }
     // 拉取可选登录端；失败就用内置默认值，不阻断页面
     try {
       const apps = await fetch115Apps()
@@ -486,6 +574,7 @@
     timer = setInterval(() => {
       if (ali.sessionId !== '' && !ali.done && !ali.polling) void pollAli()
       if (pan.sessionId !== '' && !pan.done && !pan.polling) void poll115()
+      if (tv.sessionId !== '' && !tv.done && !tv.polling) void pollTv()
     }, 2500)
   })
 
@@ -575,6 +664,16 @@
                 生成二维码
               </ElButton>
             </template>
+            <!--
+              115 转存（阿里云盘2）要的是 TV 端 token：普通 Open Token
+              能刷新但会被 AliyundriveShare2Pan115 判为无效。
+            -->
+            <ElButton size="small" text type="primary" class="pan__tv-link" @click="openTvDialog">
+              TV Token 扫码（115 转存）
+            </ElButton>
+            <ElTag v-if="openTokenMode === 'tv'" size="small" type="success" class="pan__tv-mode">
+              当前为 TV Token
+            </ElTag>
           </div>
         </ElCol>
 
@@ -794,6 +893,37 @@
         整段。
       </p>
     </GlassPanel>
+
+    <!-- TV Token 扫码：独立弹框，避免把两张二维码并排放在同一列里 -->
+    <ElDialog
+      v-model="tv.dialog"
+      title="TV Token 扫码（115 转存）"
+      width="420px"
+      append-to-body
+      @close="closeTv"
+    >
+      <div class="pan__tv">
+        <template v-if="tv.qr !== ''">
+          <QrCanvas :content="tv.qr" :size="200" />
+          <p class="pan__state">
+            {{ tvStatusText }}
+          </p>
+          <div class="pan__actions">
+            <ElButton size="small" :loading="tv.polling" @click="pollTv"> 刷新 </ElButton>
+            <ElButton size="small" text @click="startTv"> 重新生成 </ElButton>
+          </div>
+        </template>
+        <template v-else>
+          <p class="pan__state">
+            {{ tv.loading ? '正在生成二维码…' : tvStatusText }}
+          </p>
+          <ElButton type="primary" :loading="tv.loading" @click="startTv"> 生成二维码 </ElButton>
+        </template>
+        <p class="pan__hint">
+          用阿里云盘 App 扫码。成功后会自动写入 TV Token 并重启小雅，115 转存即恢复。
+        </p>
+      </div>
+    </ElDialog>
   </div>
 </template>
 
@@ -897,6 +1027,14 @@
     &__actions--left {
       justify-content: flex-start;
       margin-top: 12px;
+    }
+
+    &__tv-link {
+      margin-top: 12px;
+    }
+
+    &__tv-mode {
+      margin-left: 8px;
     }
 
     &__hint {

@@ -16,6 +16,7 @@ import { sortLogLines } from '../logs/app-log.mjs'
 import { ensureDockerAddress } from '../config/sign.mjs'
 import { checkPorts, localAddress } from '../system/net.mjs'
 import { AppError, badRequest, conflict, serverError } from '../http/respond.mjs'
+import { readOpenTokenMode, TV_TOKEN_ENDPOINT } from '../auth/tv-token.mjs'
 
 /** TV Token 连接器：镜像、容器名与容器内访问地址。 */
 const TV_TOKEN_IMAGE = 'ddsderek/xiaoya-glue:aliyuntvtoken_connector'
@@ -282,6 +283,13 @@ function readFileIfExists(path) {
  * @returns {Promise<{message: string}>} 面向用户的结果说明
  */
 export async function applyTvTokenConnector(enabled) {
+  /*
+   * TV 扫码模式下，连接器开关不应改写换取地址：TV 地址是用户扫码换来的，
+   * 被切回公共桥会让 115 转存立刻失效。
+   */
+  if (!enabled && readOpenTokenMode() === 'tv') {
+    return { message: '当前使用 TV Token 换取地址，已保持不动' }
+  }
   if (enabled) {
     await runCompose('up', ['-d', TV_TOKEN_SERVICE], { timeoutMs: 600_000 })
     const decision = await decideTvTokenAfterStart()
@@ -349,8 +357,18 @@ export async function ensureTvTokenEndpoint(options = {}) {
   const path = join(configDir, 'open_tv_token_url.txt')
   const current = existsSync(path) ? readFileSync(path, 'utf8').trim() : ''
 
+  /*
+   * TV 扫码模式：地址由扫码流程写成 alipan-tv-token.pages.dev，
+   * 不能被启动逻辑改回公共桥，否则 115 转存又拿不到写权限。
+   */
+  if (readOpenTokenMode() === 'tv') {
+    const endpoint = current === '' ? TV_TOKEN_ENDPOINT : current
+    if (current !== endpoint) writeFileSync(path, `${endpoint}\n`, { mode: 0o644 })
+    return { endpoint, usedTvToken: true, message: '使用 TV Token 换取地址' }
+  }
+
   // 用户自己填过别的地址：尊重他的选择
-  if (current !== '' && current !== tvUrl && current !== publicUrl) {
+  if (current !== '' && current !== tvUrl && current !== publicUrl && current !== TV_TOKEN_ENDPOINT) {
     return { endpoint: current, usedTvToken: false, message: '沿用已配置的换取地址' }
   }
 

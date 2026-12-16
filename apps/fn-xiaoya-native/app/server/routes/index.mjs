@@ -4,7 +4,7 @@
  * 每个处理器保持「薄」：只做参数校验与权限判断，业务落在对应模块。
  * 写操作统一经过 `requireAdmin`，避免某个新接口忘记加鉴权。
  */
-import { readFileSync, statfs } from 'node:fs'
+import { readFileSync, statfs, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
@@ -25,6 +25,7 @@ import {
 import { cancelTask, cleanupArchive, createTask, getTask, listTasks, packagesStatus, packagesStatusWithMeta } from '../tasks/engine.mjs'
 import { create115Qr, createAlipanQr, DEFAULT_QRCODE_APP, poll115Qr, pollAlipanQr, QRCODE_APPS } from '../auth/pan.mjs'
 import { createOpenTokenQr, pollOpenTokenQr } from '../auth/open-token.mjs'
+import { createTvTokenQr, pollTvTokenQr, readOpenTokenMode, TV_TOKEN_ENDPOINT, writeOpenTokenMode } from '../auth/tv-token.mjs'
 import { createFolder as createAliyunFolder, listFolders, resetTokenCache } from '../auth/aliyun-fs.mjs'
 import { checkAllCredentials } from '../auth/health-check.mjs'
 import { transferDriveType } from '../auth/aliyun-fs.mjs'
@@ -51,7 +52,7 @@ import { readSyncConfig, writeSyncConfig } from '../sync/metadata.mjs'
 import { listMirrors, pickFastestMirror, resetMirrorCache } from '../sync/mirror.mjs'
 import { fetchTree } from '../sync/tree.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
-import { readAppLog } from '../logs/app-log.mjs'
+import { appendAppLog, readAppLog } from '../logs/app-log.mjs'
 import { appLogSse, containerLogSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { startSync, syncSnapshot } from '../sync/task.mjs'
@@ -385,6 +386,16 @@ export function registerRoutes(router) {
       notes.push('已自动开启 115 回收站清理（只清回收站模式）')
     }
 
+    /*
+     * 手动填写 Open Token 意味着放弃 TV token 模式：把来源标记与换取地址
+     * 一起切回公共桥，否则 TV 地址配普通 token 会互相不认。
+     */
+    if (typeof values?.openToken === 'string' && values.openToken !== '') {
+      writeOpenTokenMode('bridge')
+      const publicUrl = readConfig().values?.opentokenUrl || 'http://auth.xiaoya.pro/api/ali_open/refresh'
+      writeFileSync(join(configDir, 'open_tv_token_url.txt'), `${publicUrl}\n`, { mode: 0o644 })
+    }
+
     const restart = await restartIfNeeded(values, switches)
     return ok({ results: result, restart, connector, notes })
   })
@@ -478,6 +489,40 @@ export function registerRoutes(router) {
   router.get('/api/auth/alipan/qrcode/:id', async ({ params }) => {
     return ok(await pollAlipanQr(params.id))
   })
+
+  /**
+   * TV Token 扫码（115 转存专用）。
+   *
+   * 普通 Open Token 从公共桥换不到 115 转存所需的写权限，扫 TV 端能拿到；
+   * token 直接写入 myopentoken.txt，refresh token 不回传前端。
+   */
+  router.post('/api/auth/tv-token/qrcode', async ({ user }) => {
+    requireAdmin(user)
+    return ok(await createTvTokenQr())
+  })
+
+  router.get('/api/auth/tv-token/qrcode/:id', async ({ params }) => {
+    const result = await pollTvTokenQr(params.id)
+    if (result.status === 'success') {
+      // 重启放后台：小雅启动要几十秒，不能让二维码轮询一直挂着
+      void (async () => {
+        try {
+          await alistAction('restart')
+          appendAppLog('TV Token 已更新，小雅容器已重启', 'open-token')
+        }
+        catch (error) {
+          appendAppLog(
+            `TV Token 已写入，但重启小雅失败：${error instanceof Error ? error.message : String(error)}`,
+            'open-token',
+          )
+        }
+      })()
+    }
+    return ok(result)
+  })
+
+  /** 当前 Open Token 来源：tv 表示 TV 扫码，bridge 表示公共桥。 */
+  router.get('/api/auth/open-token/mode', async () => ok({ mode: readOpenTokenMode() }))
 
   /**
    * 生成 115 扫码会话。
