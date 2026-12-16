@@ -168,3 +168,4 @@ lastVerified: 2026-12-15
 | 2026-12-16 | 修复「已解压」误判：原逻辑只看共享 xiaoya 目录是否非空，导致解压任意一个包后全部显示已解压；改为按包记录解压标记（metadata-extracted.json），并用历史成功任务回填 |
 | 2026-12-16 | 修复深色模式侧栏「浅色模式」按钮文字与图标颜色：暗色菜单文字色写成无效的 `rgba(#FFFFFF, 0.7)`，浏览器忽略后回退为深色，改为 `rgba(255,255,255,0.85)` |
 | 2026-12-16 | 新增 TV Token 扫码授权（115 转存）：按上游 alitoken2 流程取时间戳 → 二维码 → 轮询 openapi.alipan.com → AES 解密 refresh token → 写 myopentoken.txt 与 TV 换取地址 → 重启小雅；记录 open_token_mode.txt，启动时不再把 TV 地址改回公共桥 |
+| 2026-12-16 | TV Token 模式下凭据健康检查改按 alipan-tv-token.pages.dev 探测，避免刚扫好的 TV Token 被判失效 |

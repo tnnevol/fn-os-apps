@@ -17,6 +17,7 @@
  * 其余检测不修改任何配置。
  */
 import { readSecret } from '../config/store.mjs'
+import { readOpenTokenMode, TV_TOKEN_ENDPOINT } from './tv-token.mjs'
 
 /** 上游 UA：部分接口对默认 UA 会直接拒绝 */
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -149,8 +150,15 @@ async function checkOpenToken() {
    * 连接器地址随网络方式不同：hostmode 是 127.0.0.1:34278，bridge 是
    * 局域网 IP:34278；共同特征是 34278 端口 + /oauth/alipan/token 端点。
    */
-  const isTvEndpoint = /:34278\/oauth\/alipan\/token|aliyuntvtoken/.test(configured)
-  const tvEndpoint = isTvEndpoint ? hostProbeUrl(configured) : ''
+  /*
+   * TV 扫码模式：换取地址是 alipan-tv-token.pages.dev，不走 34278 连接器；
+   * 必须按这个地址探测，否则面板会把刚扫好的 TV Token 判成失效。
+   */
+  const tvMode = readOpenTokenMode() === 'tv'
+  const isTvEndpoint = tvMode || /:34278\/oauth\/alipan\/token|aliyuntvtoken/.test(configured)
+  const tvEndpoint = tvMode
+    ? TV_TOKEN_ENDPOINT
+    : (isTvEndpoint ? hostProbeUrl(configured) : '')
   const publicEndpoint = secret('opentokenUrl') || 'http://auth.xiaoya.pro/api/ali_open/refresh'
 
   if (tvEndpoint !== '') {
