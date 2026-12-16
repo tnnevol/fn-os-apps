@@ -889,3 +889,31 @@ test('元数据包：连不上小雅时 remote 为 null，列表不失败', asyn
     assert.ok(item.remote === null || typeof item.remote.size === 'number')
   }
 })
+
+test('下载校验：哈希一致/不一致/远端缺失三种结果', async () => {
+  const { verifyArchive } = await import('../app/server/tasks/engine.mjs')
+  const { createHash } = await import('node:crypto')
+  const file = join(paths.tempDir, 'verify-test.bin')
+  mkdirSync(paths.tempDir, { recursive: true })
+  writeFileSync(file, 'hello xiaoya')
+  const sha1 = createHash('sha1').update('hello xiaoya').digest('hex')
+  const task = { id: 'verify-test', logs: [] }
+
+  const ok = await verifyArchive(task, file, { sha1, md5: null }, null)
+  assert.equal(ok.ok, true)
+  assert.equal(ok.actual, sha1)
+
+  const bad = await verifyArchive(task, file, { sha1: 'deadbeef', md5: null }, null)
+  assert.equal(bad.ok, false)
+
+  const unknown = await verifyArchive(task, file, null, null)
+  assert.equal(unknown.ok, null)
+  assert.match(unknown.message, /已记录|远端未提供/)
+
+  // 第二次校验应与上次记录一致（远端仍无哈希）
+  const second = await verifyArchive(task, file, null, null)
+  assert.equal(second.ok, true)
+  assert.match(second.message, /与上次记录/)
+
+  rmSync(file, { force: true })
+})

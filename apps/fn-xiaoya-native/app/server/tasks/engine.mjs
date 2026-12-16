@@ -12,8 +12,9 @@
  */
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
+  createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
@@ -367,9 +368,17 @@ function warnRemoteMeta(reason) {
 
 async function remotePackageMeta(name) {
   const viaApi = await remoteMetaViaApi(name)
-  if (viaApi !== null) return viaApi
-  // 接口不可用（token 未生成/被拒）时退回下载地址的 HEAD：CDN 会给 content-length
-  return remoteMetaViaHead(name)
+  // 接口给了大小但没给哈希（常见）：再探一次 HEAD，拿 ETag 当 MD5
+  if (viaApi !== null && (viaApi.sha1 !== null || viaApi.md5 !== null)) return viaApi
+  const viaHead = await remoteMetaViaHead(name)
+  if (viaApi === null) return viaHead
+  if (viaHead === null) return viaApi
+  return {
+    size: viaApi.size || viaHead.size,
+    mtime: viaApi.mtime ?? viaHead.mtime,
+    sha1: viaApi.sha1 ?? viaHead.sha1 ?? null,
+    md5: viaApi.md5 ?? viaHead.md5 ?? null,
+  }
 }
 
 /** AList 接口读取（路径信息最准确）。 */
@@ -388,7 +397,7 @@ async function remoteMetaViaApi(name) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: token },
       body: JSON.stringify({ path: `/元数据/${name}`, password: '' }),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(10_000),
     })
     const payload = await response.json().catch(() => null)
     const data = payload?.data
@@ -396,9 +405,13 @@ async function remoteMetaViaApi(name) {
       warnRemoteMeta(`接口返回 ${payload?.code ?? '非 JSON'}：${payload?.message ?? '无说明'}`)
       return null
     }
+    const info = data.hash_info ?? {}
     return {
       size: typeof data.size === 'number' ? data.size : 0,
       mtime: typeof data.modified === 'string' ? data.modified : null,
+      // AList 的 hash_info 字段名因驱动而异，统一收成小写
+      sha1: typeof info.sha1 === 'string' ? info.sha1.toLowerCase() : null,
+      md5: typeof info.md5 === 'string' ? info.md5.toLowerCase() : null,
     }
   }
   catch (error) {
@@ -431,9 +444,20 @@ async function remoteMetaViaHead(name) {
     const length = Number(total?.[1] ?? response.headers.get('content-length') ?? 0)
     const modified = response.headers.get('last-modified')
     if (!Number.isFinite(length) || length <= 0) return null
+
+    /*
+     * 对象存储的 ETag 在「单段上传」时就是文件 MD5。
+     * 小雅元数据包体积大，可能是分片上传（ETag 形如 xxx-3），
+     * 只有 32 位纯十六进制时才当作 MD5 使用，避免拿错值去比对。
+     */
+    const etag = (response.headers.get('etag') ?? '').replace(/"/g, '').toLowerCase()
+    const etagMd5 = /^[0-9a-f]{32}$/.test(etag) ? etag : null
+
     return {
       size: length,
       mtime: modified === null ? null : new Date(modified).toISOString(),
+      sha1: null,
+      md5: etagMd5,
     }
   }
   catch {
@@ -496,6 +520,15 @@ export function createTask(input) {
     package: pkg.name,
     label: pkg.label,
     dirs,
+    /*
+     * 位置信息：用户排查时最常问「文件到底在哪」。
+     * - remotePath 是它在小雅里的路径（下载来源）；
+     * - downloadDir 是宿主机上的下载目录（面板点击可用文件管理器打开）。
+     */
+    remotePath: `/元数据/${pkg.name}`,
+    downloadDir: tempDir,
+    archivePath: join(tempDir, pkg.name),
+    verify: null,
     status: 'pending',
     stage: 'queued',
     progress: 0,
@@ -624,8 +657,16 @@ async function downloadStage(task, pkg) {
   const partial = `${archive}.part`
 
   if (existsSync(archive)) {
-    log(task, '压缩包已存在，跳过下载')
-    patch(task, { stage: 'downloaded', progress: 100, message: '压缩包已存在' })
+    log(task, '压缩包已存在，跳过下载，改为校验现有文件')
+    const remoteExisting = await remotePackageMeta(pkg.name)
+    // 已存在的文件没有增量哈希，只能读一遍（此时通常是在排查上一次下载）
+    const verifyExisting = await verifyArchive(task, archive, remoteExisting, null)
+    patch(task, {
+      stage: 'downloaded',
+      progress: 100,
+      message: verifyExisting.ok === null ? '压缩包已存在（哈希已记录）' : '压缩包已存在并通过哈希校验',
+      verify: verifyExisting,
+    })
     return
   }
 
@@ -699,6 +740,21 @@ async function downloadStage(task, pkg) {
     }
   }
 
+  /*
+   * 下载前取一次远端哈希，用于下载完成后校验。
+   *
+   * 拿不到（AList 接口不可用）不影响下载：仍会计算本地哈希并如实说明
+   * 「远端未提供，无法比对」，而不是假装校验通过。
+   */
+  const remote = await remotePackageMeta(pkg.name)
+  patch(task, { remoteHash: remote === null ? null : { sha1: remote.sha1, md5: remote.md5 } })
+
+  const hashers = {
+    md5: createHash('md5'),
+    sha1: createHash('sha1'),
+    sha256: createHash('sha256'),
+  }
+
   const sink = createWriteStream(partial, { flags: existing > 0 ? 'a' : 'w' })
   let received = existing
   let tickAt = Date.now()
@@ -709,6 +765,10 @@ async function downloadStage(task, pkg) {
       // 下载过程中不中断，只在块之间响应取消，保证落盘内容连续
       if (cancelRequests.has(task.id)) break
       sink.write(chunk)
+      // 边下边算：完成时不必再把几十 GB 的文件读一遍
+      if (existing === 0) {
+        for (const hasher of Object.values(hashers)) hasher.update(chunk)
+      }
       received += chunk.length
       const now = Date.now()
       if (now - tickAt >= 1000) {
@@ -751,7 +811,156 @@ async function downloadStage(task, pkg) {
 
   renameSync(partial, archive)
   log(task, `下载完成：${received} 字节`)
-  patch(task, { stage: 'downloaded', progress: 100, speed: 0, downloadedBytes: received, message: '下载完成' })
+
+  // 只有从头下载时增量哈希才是完整的；续传要重新读文件
+  const verify = await verifyArchive(task, archive, remote, existing === 0 ? hashers : null)
+  patch(task, {
+    stage: 'downloaded',
+    progress: 100,
+    speed: 0,
+    downloadedBytes: received,
+    message: verify.ok === null ? '下载完成（哈希已记录，远端未提供比对值）' : '下载完成并通过哈希校验',
+    verify,
+  })
+
+  if (verify.ok === false) {
+    throw new Error(
+      `文件哈希校验失败：期望 ${verify.expected}，实际 ${verify.actual}（${verify.algorithm?.toUpperCase()}）。`
+      + '文件已保留在下载目录，可删除后重新下载',
+    )
+  }
+}
+
+/** 本地哈希记录文件：跨任务比对，能发现文件被改写或损坏。 */
+const hashStoreFile = () => join(stateDir, 'archive-hashes.json')
+
+/**
+ * 读取本地哈希记录。
+ *
+ * @returns {Record<string, {sha256: string, size: number, at: number}>} 包名 → 记录
+ */
+function readHashStore() {
+  try {
+    return JSON.parse(readFileSync(hashStoreFile(), 'utf8'))
+  }
+  catch {
+    return {}
+  }
+}
+
+/**
+ * 写入某个包的哈希记录。
+ *
+ * @param {string} name 包文件名
+ * @param {{sha256: string, size: number}} entry 记录
+ */
+function writeHashEntry(name, entry) {
+  try {
+    const store = readHashStore()
+    store[name] = { ...entry, at: Date.now() }
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(hashStoreFile(), JSON.stringify(store, null, 2), { mode: 0o600 })
+  }
+  catch {
+    // 记录失败不影响任务：下次仍会重新计算
+  }
+}
+
+/**
+ * 校验下载完成的压缩包。
+ *
+ * 远端提供 sha1/md5 时逐个比对；远端没有哈希时退化为「计算并记录」，
+ * 返回 ok = null，绝不把未校验说成通过。
+ *
+ * @param {object} task 当前任务（写日志用）
+ * @param {string} archive 压缩包路径
+ * @param {{sha1: string|null, md5: string|null}|null} remote 远端信息
+ * @param {Record<string, import('node:crypto').Hash>|null} hashers 下载时增量计算的哈希
+ * @returns {Promise<object>} 校验结果
+ */
+export async function verifyArchive(task, archive, remote, hashers) {
+  let local
+  if (hashers !== null) {
+    local = {
+      md5: hashers.md5.digest('hex'),
+      sha1: hashers.sha1.digest('hex'),
+      sha256: hashers.sha256.digest('hex'),
+    }
+  }
+  else {
+    // 续传场景：增量哈希不完整，只能重新读一遍文件
+    log(task, '重新读取文件以计算哈希（续传或已存在）')
+    local = await hashFile(archive)
+  }
+
+  const candidates = []
+  if (remote?.sha1) candidates.push({ algorithm: 'sha1', expected: remote.sha1, actual: local.sha1 })
+  if (remote?.md5) candidates.push({ algorithm: 'md5', expected: remote.md5, actual: local.md5 })
+
+  if (candidates.length === 0) {
+    /*
+     * 远端没给哈希时，与本地历史记录比对：
+     * - 首次下载：记下 SHA-256，本次无法判定（ok=null，不谎称通过）；
+     * - 之后再校验：和上次记录一致 → 通过；不一致 → 失败（文件被改/损坏）。
+     */
+    const size = sizeOf(archive)
+    const stored = readHashStore()[task.package]
+    if (stored !== undefined && typeof stored.sha256 === 'string') {
+      const same = stored.sha256 === local.sha256 && stored.size === size
+      log(task, same
+        ? `与上次记录一致：sha256=${local.sha256}`
+        : `与上次记录不一致：记录 ${stored.sha256} / 当前 ${local.sha256}`)
+      return {
+        algorithm: 'sha256',
+        expected: stored.sha256,
+        actual: local.sha256,
+        ok: same,
+        message: same ? '与上次记录的哈希一致' : '与上次记录的哈希不一致',
+      }
+    }
+    writeHashEntry(task.package, { sha256: local.sha256, size })
+    log(task, `已记录本地哈希：sha256=${local.sha256}（远端未提供比对值）`)
+    return {
+      algorithm: 'sha256',
+      expected: null,
+      actual: local.sha256,
+      ok: null,
+      message: '首次下载，已记录 SHA-256（远端未提供比对值）',
+    }
+  }
+
+  const failed = candidates.find(item => item.expected !== item.actual)
+  if (failed !== undefined) {
+    log(task, `哈希不一致：${failed.algorithm} 期望 ${failed.expected}，实际 ${failed.actual}`)
+    return { ...failed, ok: false, message: `哈希不一致（${failed.algorithm}）` }
+  }
+  const hit = candidates[0]
+  log(task, `哈希校验通过：${hit.algorithm}=${hit.actual}`)
+  return { ...hit, ok: true, message: `哈希校验通过（${hit.algorithm}）` }
+}
+
+/**
+ * 流式计算文件哈希。
+ *
+ * @param {string} path 文件路径
+ * @returns {Promise<{md5: string, sha1: string, sha256: string}>} 三种哈希
+ */
+function hashFile(path) {
+  return new Promise((resolve, reject) => {
+    const md5 = createHash('md5')
+    const sha1 = createHash('sha1')
+    const sha256 = createHash('sha256')
+    const stream = createReadStream(path)
+    stream.on('data', (chunk) => {
+      md5.update(chunk)
+      sha1.update(chunk)
+      sha256.update(chunk)
+    })
+    stream.on('error', reject)
+    stream.on('end', () => {
+      resolve({ md5: md5.digest('hex'), sha1: sha1.digest('hex'), sha256: sha256.digest('hex') })
+    })
+  })
 }
 
 /** 小雅服务地址：容器固定映射 5678，可被环境变量覆盖以便调试。 */

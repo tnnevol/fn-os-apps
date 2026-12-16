@@ -19,6 +19,7 @@
     fetchTasks,
     type MetadataTask
   } from '@/api/xiaoya'
+  import { openPathInFileManager } from '@/utils/trimAuth'
 
   defineOptions({ name: 'TasksPanel' })
 
@@ -97,6 +98,18 @@
     // 详情抽屉打开时同步刷新，避免看到过期进度
     if (detail.value !== null) await refreshDetail(detail.value.id)
     loaded.value = true
+  }
+
+  /**
+   * 用飞牛文件管理器打开下载目录。
+   *
+   * 失败时把路径直接显示出来，用户至少可以手动去文件管理器里找。
+   */
+  async function openDownloadDir(path: string) {
+    const result = await openPathInFileManager(path)
+    if (!result.supported) {
+      ElMessage.warning(result.reason ?? `无法打开文件管理器，目录：${path}`)
+    }
   }
 
   /** 手动刷新时的 loading；SSE 推送不动它 */
@@ -283,6 +296,37 @@
           <ElDescriptionsItem v-if="detail.dirs.length > 0" label="目录">
             {{ detail.dirs.join('、') }}
           </ElDescriptionsItem>
+          <!--
+            位置信息：文件在小雅里的路径 + 宿主机下载目录。
+            下载目录用链接给出，点击调飞牛 SDK 打开文件管理器并定位。
+          -->
+          <ElDescriptionsItem v-if="detail.remotePath" label="小雅路径">
+            <code class="tasks__path">{{ detail.remotePath }}</code>
+          </ElDescriptionsItem>
+          <ElDescriptionsItem v-if="detail.downloadDir" label="下载目录">
+            <ElLink type="primary" :underline="false" @click="openDownloadDir(detail.downloadDir!)">
+              {{ detail.downloadDir }}
+            </ElLink>
+          </ElDescriptionsItem>
+          <ElDescriptionsItem v-if="detail.verify" label="哈希校验">
+            <ElTag
+              :type="
+                detail.verify.ok === true
+                  ? 'success'
+                  : detail.verify.ok === false
+                    ? 'danger'
+                    : 'info'
+              "
+              effect="light"
+              size="small"
+            >
+              {{ detail.verify.message }}
+            </ElTag>
+            <div v-if="detail.verify.expected" class="tasks__hash">
+              {{ detail.verify.algorithm.toUpperCase() }}：
+              <code>{{ detail.verify.actual }}</code>
+            </div>
+          </ElDescriptionsItem>
         </ElDescriptions>
 
         <pre class="tasks__logs">{{ logText }}</pre>
@@ -293,6 +337,19 @@
 
 <style lang="scss" scoped>
   .tasks {
+    &__path {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      word-break: break-all;
+    }
+
+    &__hash {
+      margin-top: 6px;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+      word-break: break-all;
+    }
+
     // 卡片间统一 20px 间距：由容器控制，不依赖 GlassPanel 的相邻兄弟选择器
     display: flex;
     flex-direction: column;

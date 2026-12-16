@@ -129,8 +129,7 @@ async function resolveStandalone(sdk: TrimApp): Promise<boolean> {
   try {
     const caps = await sdk.getHostCapabilities()
     return caps.runtime !== 'desktop'
-  }
-  catch {
+  } catch {
     // 连能力都问不到，说明没有任何宿主通道，按独立浏览器处理
     return true
   }
@@ -149,8 +148,7 @@ export async function isHostAvailable(): Promise<boolean> {
   try {
     const caps = await sdk.getHostCapabilities()
     return caps.runtime === 'desktop'
-  }
-  catch {
+  } catch {
     return false
   }
 }
@@ -241,8 +239,7 @@ async function pickViaHost(sdk: TrimApp): Promise<PickResult> {
       return { supported: true, paths: [], reason: '没有选择目录' }
     }
     return { supported: true, paths }
-  }
-  catch (error) {
+  } catch (error) {
     return {
       supported: true,
       paths: [],
@@ -314,6 +311,40 @@ export function onAuthCallback(onResult: (paths: string[]) => void): () => void 
 
   window.addEventListener('message', handler)
   return () => window.removeEventListener('message', handler)
+}
+
+/**
+ * 用飞牛文件管理器打开指定目录。
+ *
+ * 只做「打开」，不检查权限：能打开哪些路径由宿主文件管理器按当前用户
+ * 的 ACL 决定（应用授权范围不等于用户可见范围）。
+ *
+ * @param {string} path 宿主机绝对路径
+ * @returns {Promise<{supported: boolean, reason?: string}>} 是否成功调用
+ */
+export async function openPathInFileManager(
+  path: string
+): Promise<{ supported: boolean; reason?: string }> {
+  if (typeof path !== 'string' || path === '') {
+    return { supported: false, reason: '路径为空' }
+  }
+  const sdk = await getSdk()
+  if (sdk === null) {
+    return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
+  }
+  const standalone = await resolveStandalone(sdk)
+  if (standalone) {
+    return { supported: false, reason: '请在飞牛桌面中打开本应用后再使用文件管理器' }
+  }
+  try {
+    await sdk.openFileManager(path)
+    return { supported: true }
+  } catch (error) {
+    return {
+      supported: false,
+      reason: error instanceof Error ? error.message : String(error)
+    }
+  }
 }
 
 /** 供测试与排查：清空 SDK 缓存，下次重新握手。 */
