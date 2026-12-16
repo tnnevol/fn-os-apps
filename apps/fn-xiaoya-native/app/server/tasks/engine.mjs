@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  copyFileSync,
   createReadStream,
   createWriteStream,
   existsSync,
@@ -30,7 +31,7 @@ import { isAbsolute, join, relative } from 'node:path'
 import { badRequest, conflict, notFound } from '../http/respond.mjs'
 import { extractWithGlue } from '../docker/manager.mjs'
 import { configDir, embyConfigDir, ensureDirs, isDev, mediaRoot, stateDir, tempDir, xiaoyaMediaDir } from '../paths.mjs'
-import { resolveMediaDir } from '../trim/media-dir.mjs'
+import { mediaSubdir, resolveMediaDir } from '../trim/media-dir.mjs'
 import { readSign } from '../config/sign.mjs'
 import { appendAppLog } from '../logs/app-log.mjs'
 import { metadataDownloadUrl } from '../alist/connectivity.mjs'
@@ -94,6 +95,23 @@ export function formatBytes(bytes) {
 }
 
 /**
+ * 元数据路径解析：优先用户授权目录，未授权时退回应用自有目录。
+ *
+ * 回退只为兼容升级前已经下载在旧位置的压缩包与已解压内容，
+ * 新任务在授权目录存在时一律写入授权目录。
+ *
+ * @param {'temp'|'xiaoya'|'config'} name 子目录名
+ * @returns {string} 绝对路径
+ */
+function mediaDirFor(name) {
+  const authorized = mediaSubdir(name)
+  if (authorized !== null) return authorized
+  if (name === 'config') return embyConfigDir
+  if (name === 'xiaoya') return xiaoyaMediaDir
+  return tempDir
+}
+
+/**
  * 元数据落盘卷的剩余字节数。
  *
  * 下载前按响应头里的包大小再判一次空间，避免下到 99% 才失败。
@@ -104,9 +122,8 @@ export function formatBytes(bytes) {
  */
 export function freeBytes() {
   try {
-    // 用 mediaRoot 而不是 xiaoyaMediaDir：下载临时文件与解压都在它下面，
-    // 且 mediaRoot 由 ensureDirs 保证存在，能稳定拿到结果。
-    const stats = statfsSync(mediaRoot)
+    // 授权目录才是实际落盘位置；未授权时退回应用数据目录
+    const stats = statfsSync(resolveMediaDir() ?? mediaRoot)
     return Number(stats.bavail) * Number(stats.bsize)
   }
   catch {
@@ -318,10 +335,10 @@ function entries(path) {
  */
 export function packagesStatus() {
   return PACKAGES.map((pkg) => {
-    const archive = join(tempDir, pkg.name)
+    const archive = archivePathFor(pkg.name)
     const size = sizeOf(archive)
     const incomplete = existsSync(`${archive}.part`) || existsSync(`${archive}.aria2`)
-    const targetRoot = pkg.target === 'config' ? embyConfigDir : xiaoyaMediaDir
+    const targetRoot = mediaDirFor(pkg.target === 'config' ? 'config' : 'xiaoya')
     const extracted = pkg.target === 'config'
       ? entries(targetRoot).length > 0
       : entries(targetRoot).length > 0
@@ -366,19 +383,41 @@ function warnRemoteMeta(reason) {
   appendAppLog(`读取元数据信息失败：${reason}`, 'metadata')
 }
 
+/** 远端信息缓存：包列表会在页面打开时并发查询，避免每次都打容器。 */
+const remoteMetaCache = new Map()
+const REMOTE_META_TTL = 60_000
+
 async function remotePackageMeta(name) {
-  const viaApi = await remoteMetaViaApi(name)
-  // 接口给了大小但没给哈希（常见）：再探一次 HEAD，拿 ETag 当 MD5
-  if (viaApi !== null && (viaApi.sha1 !== null || viaApi.md5 !== null)) return viaApi
-  const viaHead = await remoteMetaViaHead(name)
-  if (viaApi === null) return viaHead
-  if (viaHead === null) return viaApi
-  return {
-    size: viaApi.size || viaHead.size,
-    mtime: viaApi.mtime ?? viaHead.mtime,
-    sha1: viaApi.sha1 ?? viaHead.sha1 ?? null,
-    md5: viaApi.md5 ?? viaHead.md5 ?? null,
+  const cached = remoteMetaCache.get(name)
+  if (cached !== undefined && Date.now() - cached.at < REMOTE_META_TTL) return cached.value
+
+  /*
+   * 接口与 HEAD 并发：
+   * - AList 接口给准确的 size/mtime/hash_info；
+   * - HEAD 的 ETag 在单段上传时就是 MD5。
+   * 串行会叠加两个超时（曾在真机上把列表接口拖到 15s 以上，触发前端
+   * axios 超时，整张表变成空）。并发后单包最多等一个超时时间。
+   */
+  const [viaApi, viaHead] = await Promise.all([
+    remoteMetaViaApi(name),
+    remoteMetaViaHead(name),
+  ])
+
+  let value = null
+  if (viaApi !== null && viaHead !== null) {
+    value = {
+      size: viaApi.size || viaHead.size,
+      mtime: viaApi.mtime ?? viaHead.mtime,
+      sha1: viaApi.sha1 ?? viaHead.sha1 ?? null,
+      md5: viaApi.md5 ?? viaHead.md5 ?? null,
+    }
   }
+  else {
+    value = viaApi ?? viaHead
+  }
+  // 只缓存成功结果：容器刚启动时的 null 一旦缓存，页面会一直显示「—」
+  if (value !== null) remoteMetaCache.set(name, { value, at: Date.now() })
+  return value
 }
 
 /** AList 接口读取（路径信息最准确）。 */
@@ -397,7 +436,7 @@ async function remoteMetaViaApi(name) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: token },
       body: JSON.stringify({ path: `/元数据/${name}`, password: '' }),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(8000),
     })
     const payload = await response.json().catch(() => null)
     const data = payload?.data
@@ -435,7 +474,7 @@ async function remoteMetaViaHead(name) {
     const response = await fetch(url, {
       headers: { Range: 'bytes=0-0' },
       redirect: 'follow',
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(8000),
     })
     if (!response.ok && response.status !== 206) return null
 
@@ -526,8 +565,8 @@ export function createTask(input) {
      * - downloadDir 是宿主机上的下载目录（面板点击可用文件管理器打开）。
      */
     remotePath: `/元数据/${pkg.name}`,
-    downloadDir: tempDir,
-    archivePath: join(tempDir, pkg.name),
+    downloadDir: mediaDirFor('temp'),
+    archivePath: archivePathFor(pkg.name),
     verify: null,
     status: 'pending',
     stage: 'queued',
@@ -571,10 +610,11 @@ function removeArchive(pkgName) {
   if (pkg === undefined) throw badRequest(`未知元数据包：${pkgName}`, '请从列表中选择元数据包')
   const removed = []
   for (const name of [pkg.name, `${pkg.name}.part`, `${pkg.name}.aria2`]) {
-    const path = join(tempDir, name)
-    if (existsSync(path)) {
-      rmSync(path, { force: true })
-      removed.push(name)
+    for (const path of [join(mediaDirFor('temp'), name), join(tempDir, name)]) {
+      if (existsSync(path)) {
+        rmSync(path, { force: true })
+        if (!removed.includes(name)) removed.push(name)
+      }
     }
   }
   return removed
@@ -653,7 +693,7 @@ async function runTask(task) {
  * 元数据动辄数 GB，断线重下对用户不可接受。
  */
 async function downloadStage(task, pkg) {
-  const archive = join(tempDir, pkg.name)
+  const archive = archivePathFor(pkg.name)
   const partial = `${archive}.part`
 
   if (existsSync(archive)) {
@@ -963,6 +1003,39 @@ function hashFile(path) {
   })
 }
 
+/**
+ * 压缩包路径：新位置在授权目录 temp 下；旧版本把包放在应用数据目录，
+ * 首次访问时迁移过去，避免用户升级后「下载过的包不见了」。
+ *
+ * @param {string} name 包文件名
+ * @returns {string} 压缩包绝对路径
+ */
+function archivePathFor(name) {
+  const target = join(mediaDirFor('temp'), name)
+  if (existsSync(target)) return target
+  if (target.startsWith(tempDir)) return target
+
+  // 旧位置：TRIM_PKGVAR/media/temp（升级前下载的包）
+  const legacy = join(tempDir, name)
+  if (!existsSync(legacy)) return target
+  try {
+    mkdirSync(join(mediaDirFor('temp')), { recursive: true })
+    renameSync(legacy, target)
+    return target
+  }
+  catch {
+    // 跨卷时 rename 会 EXDEV：退回复制后删除，失败就继续用旧路径
+    try {
+      copyFileSync(legacy, target)
+      rmSync(legacy, { force: true })
+      return target
+    }
+    catch {
+      return legacy
+    }
+  }
+}
+
 /** 小雅服务地址：容器固定映射 5678，可被环境变量覆盖以便调试。 */
 function alistBaseUrl() {
   return process.env.XIAOYA_ALIST_URL ?? 'http://127.0.0.1:5678'
@@ -970,7 +1043,7 @@ function alistBaseUrl() {
 
 /** 解压阶段。 */
 async function extractStage(task, pkg) {
-  const archive = join(tempDir, pkg.name)
+  const archive = archivePathFor(pkg.name)
   if (!existsSync(archive)) throw new Error('压缩包不存在，请先下载')
   if (existsSync(`${archive}.aria2`) || existsSync(`${archive}.part`)) {
     throw new Error('检测到未完成的下载文件，请先续传完成或删除后重新下载')
@@ -985,7 +1058,7 @@ async function extractStage(task, pkg) {
    */
   const sevenZip = findSevenZip()
 
-  const targetRoot = pkg.target === 'config' ? embyConfigDir : xiaoyaMediaDir
+  const targetRoot = mediaDirFor(pkg.target === 'config' ? 'config' : 'xiaoya')
   mkdirSync(targetRoot, { recursive: true })
 
   // 所有包都解压到元数据目录根，目标目录已由 targetRootFor 决定
@@ -1008,7 +1081,18 @@ async function extractStage(task, pkg) {
     else {
       // 宿主机没有 7z：用官方 glue 容器解压，与上游脚本的默认路径一致。
       // 容器内自带 7z，用户不需要额外装 p7zip。
-      await extractWithGlueContainer({ archive, mediaRoot, workdir: targetRoot, member: dir, task })
+      /*
+       * 挂载「授权元数据目录」而不是应用数据目录：
+       * 压缩包与解压目标现在都在用户授权目录下，若仍挂 mediaRoot，
+       * 容器看不到 archive，会报「解压目标不在媒体目录内」。
+       */
+      await extractWithGlueContainer({
+        archive,
+        mediaRoot: resolveMediaDir() ?? mediaRoot,
+        workdir: targetRoot,
+        member: dir,
+        task,
+      })
     }
     done += 1
     patch(task, { progress: Math.round((done / batches.length) * 100) })

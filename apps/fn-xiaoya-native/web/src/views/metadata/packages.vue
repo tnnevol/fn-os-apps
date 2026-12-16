@@ -17,6 +17,7 @@
   import { computed, onMounted, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import { ElMessage, ElMessageBox } from 'element-plus'
+  import { MoreFilled } from '@element-plus/icons-vue'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import TasksPanel from '@/components/metadata/TasksPanel.vue'
   import MediaBrowser from '@/components/media/MediaBrowser.vue'
@@ -184,6 +185,18 @@
     await load()
   }
 
+  /**
+   * 「更多」菜单里的次操作。
+   *
+   * @param {object} row 当前行
+   * @param {string} command download | extract
+   */
+  function onMore(row: Record<string, unknown>, command: string) {
+    const pkg = asPackage(row)
+    if (command === 'download') void submit(pkg, 'download')
+    else if (command === 'extract') void submit(pkg, 'extract')
+  }
+
   /** 手动刷新时的 loading：列表变化不再靠定时器，由用户或操作后主动拉 */
   const manualLoading = ref(false)
 
@@ -308,24 +321,14 @@
             <ElTag v-else type="info" effect="light" size="small"> 未下载 </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" min-width="360">
+        <ElTableColumn label="操作" min-width="300">
           <template #default="{ row }">
-            <ElButton
-              size="small"
-              :disabled="busy"
-              :loading="submitting === `${row.name}:download`"
-              @click="submit(asPackage(row), 'download')"
-            >
-              下载
-            </ElButton>
-            <ElButton
-              size="small"
-              :disabled="busy || !row.downloaded || row.incomplete"
-              :loading="submitting === `${row.name}:extract`"
-              @click="submit(asPackage(row), 'extract')"
-            >
-              解压
-            </ElButton>
+            <!--
+              操作收敛成「主操作 + 删除 + 更多」：
+              每个包都平铺四个按钮会让一行又长又难扫，主路径其实只有
+              「下载并解压」。已下载过时文案改成「重新下载…」，
+              让用户知道会覆盖现有压缩包。
+            -->
             <ElButton
               size="small"
               type="primary"
@@ -333,7 +336,7 @@
               :loading="submitting === `${row.name}:download_extract`"
               @click="submit(asPackage(row), 'download_extract')"
             >
-              下载并解压
+              {{ row.downloaded ? '重新下载并解压' : '下载并解压' }}
             </ElButton>
             <ElButton
               size="small"
@@ -344,6 +347,25 @@
             >
               删除包
             </ElButton>
+            <ElDropdown
+              trigger="click"
+              :disabled="busy"
+              @command="(cmd: string) => onMore(row, cmd)"
+            >
+              <ElButton size="small" :disabled="busy" class="packages__more">
+                <ElIcon><MoreFilled /></ElIcon>
+              </ElButton>
+              <template #dropdown>
+                <ElDropdownMenu>
+                  <ElDropdownItem command="download">
+                    {{ row.downloaded ? '重新下载' : '下载' }}
+                  </ElDropdownItem>
+                  <ElDropdownItem command="extract" :disabled="!row.downloaded || row.incomplete">
+                    解压
+                  </ElDropdownItem>
+                </ElDropdownMenu>
+              </template>
+            </ElDropdown>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -420,6 +442,10 @@
         font-size: 11px;
         color: var(--el-text-color-secondary);
       }
+    }
+
+    &__more {
+      margin-left: 8px;
     }
 
     &__muted {

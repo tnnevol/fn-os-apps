@@ -772,6 +772,32 @@ export async function extractWithGlue({ archive, mediaRoot, workdir, member = nu
     args.push(`${safeMember}/*`)
   }
 
+  /*
+   * 先显式拉一次 glue 镜像。
+   *
+   * `docker run` 在镜像缺失时会尝试拉取，但失败信息只留一句
+   * 「Unable to find image locally」，真正的 pull 错误被吞掉，
+   * 用户只看到「容器解压失败」却不知道是网络还是镜像问题。
+   * 这里把 pull 单独拿出来，失败时给出完整原因和可执行建议。
+   */
+  /*
+   * 先查本地镜像，缺失才拉。
+   *
+   * 直接 `docker pull` 即使本地已有镜像也会联网校验，离线或 Docker Hub
+   * 不可达时整次解压失败（真机就是这样：镜像明明在本地，pull 却超时）。
+   */
+  const local = await runDocker(['image', 'inspect', GLUE_IMAGE], { timeoutMs: 10_000 })
+  if (local.code !== 0) {
+    const pull = await runDocker(['pull', GLUE_IMAGE], { timeoutMs: 10 * 60 * 1000 })
+    if (pull.code !== 0) {
+      const reason = firstLine(pull.stderr) || '拉取失败（原因未知）'
+      throw serverError(
+        `解压镜像拉取失败：${reason}`,
+        `请确认 NAS 能访问 Docker Hub 后重试；如已配置镜像加速请检查加速地址。镜像：${GLUE_IMAGE}`,
+      )
+    }
+  }
+
   return runDocker(args, { timeoutMs: 30 * 60 * 1000 })
 }
 

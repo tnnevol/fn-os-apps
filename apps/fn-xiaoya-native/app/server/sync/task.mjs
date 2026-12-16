@@ -100,10 +100,16 @@ export function startSync() {
     throw conflict('已有同步任务在运行', '请等待当前同步完成，或稍后重试')
   }
 
-  const mediaBase = resolveMediaDir()
-  if (mediaBase === null) {
+  const root = resolveMediaDir()
+  if (root === null) {
     throw badRequest('尚未配置元数据目录', '请先在「设置 → 常规设置」授权一个元数据目录')
   }
+  /*
+   * 同步也写入授权目录下的 xiaoya 子目录，与元数据解压目标保持一致；
+   * 这样用户在一个目录里就能看到全部媒体文件，不必再去应用数据目录找。
+   */
+  const mediaBase = join(root, 'xiaoya')
+  mkdirSync(mediaBase, { recursive: true })
 
   const config = readSyncConfig()
   if (config.enabled !== true) {

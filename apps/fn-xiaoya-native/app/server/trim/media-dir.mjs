@@ -57,6 +57,33 @@ export function resolveMediaDir() {
 }
 
 /**
+ * 取元数据目录下的固定子目录并确保存在。
+ *
+ * 用户授权的元数据目录是「一个根」，应用在里面按约定分三类：
+ * - temp：下载中的压缩包（可随时删除，不参与后续扫描）
+ * - xiaoya：解压后的元数据（同步也写到这里）
+ * - config：Emby 配置包解压目标
+ *
+ * 之前压缩包落在应用数据目录（pkgVar/media/temp），用户授权了元数据
+ * 目录却在那里看不到文件，属于放错了地方。
+ *
+ * @param {'temp'|'xiaoya'|'config'} name 子目录名
+ * @returns {string|null} 绝对路径；未授权元数据目录时返回 null
+ */
+export function mediaSubdir(name) {
+  const base = resolveMediaDir()
+  if (base === null) return null
+  const dir = join(base, name)
+  try {
+    mkdirSync(dir, { recursive: true })
+  }
+  catch {
+    // 目录建不出来时仍返回路径，由具体操作报错
+  }
+  return dir
+}
+
+/**
  * 校验并规范化子目录相对路径。
  *
  * 树形选择器选中的目录往往比授权根深好几层，只允许单层会让树形选择

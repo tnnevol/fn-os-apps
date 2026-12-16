@@ -283,6 +283,9 @@
               {{ statusLabel(detail.status) }}
             </ElTag>
           </ElDescriptionsItem>
+          <ElDescriptionsItem label="任务类型">
+            {{ typeLabel(detail.type) }}
+          </ElDescriptionsItem>
           <ElDescriptionsItem label="阶段">
             {{ detail.stage }}
           </ElDescriptionsItem>

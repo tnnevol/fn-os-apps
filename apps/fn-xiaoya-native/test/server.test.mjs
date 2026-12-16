@@ -917,3 +917,15 @@ test('下载校验：哈希一致/不一致/远端缺失三种结果', async () 
 
   rmSync(file, { force: true })
 })
+
+test('元数据目录：压缩包与解压目录落在授权根下的 temp/xiaoya', async () => {
+  const { mediaSubdir } = await import('../app/server/trim/media-dir.mjs')
+  const base = paths.mediaRoot
+
+  const temp = mediaSubdir('temp')
+  const xiaoya = mediaSubdir('xiaoya')
+  assert.equal(temp, join(base, 'temp'))
+  assert.equal(xiaoya, join(base, 'xiaoya'))
+  assert.equal(existsSync(temp), true)
+  assert.equal(existsSync(xiaoya), true)
+})

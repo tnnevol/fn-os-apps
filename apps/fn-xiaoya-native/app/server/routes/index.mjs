@@ -8,6 +8,7 @@ import { readFileSync, statfs } from 'node:fs'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
+import { mediaSubdir } from '../trim/media-dir.mjs'
 import { requireAdmin } from '../http/auth.mjs'
 import { badRequest, ok } from '../http/respond.mjs'
 import { describeFields, isConfigured, readConfig, writeConfig, writeFolderType, writeSwitches } from '../config/store.mjs'
@@ -689,7 +690,8 @@ export function registerRoutes(router) {
   router.get('/api/metadata/packages/:name/inspect', async ({ params }) => {
     const { existsSync: exists, readFileSync, statSync } = await import('node:fs')
     const { join: pjoin } = await import('node:path')
-    const file = pjoin(tempDir, params.name)
+    // 压缩包在授权目录的 temp 子目录；未授权时回退应用数据目录
+    const file = pjoin(mediaSubdir('temp') ?? tempDir, params.name)
     if (!exists(file)) return ok({ exists: false })
     const size = statSync(file).size
     // 只读前 64 字节就够判断类型
