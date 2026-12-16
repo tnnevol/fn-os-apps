@@ -16,6 +16,8 @@ export default antfu(
       '**/dist/**',
       '**/.turbo/**',
       '**/coverage/**',
+      // 第三方库原样内置（保持可核对的上游字节），不参与本项目规范检查
+      'apps/*/app/server/vendor/**',
     ],
   },
   {

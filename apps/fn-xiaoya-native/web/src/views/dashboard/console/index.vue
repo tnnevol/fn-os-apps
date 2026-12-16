@@ -23,7 +23,6 @@
     type MetadataPackage,
     type MetadataTask
   } from '@/api/xiaoya'
-  import { useAutoRefresh } from '@/composables/useAutoRefresh'
 
   defineOptions({ name: 'Console' })
 
@@ -113,15 +112,8 @@
     }
   }
 
-  // 任务与容器状态会变化，用可配置的自动刷新代替写死的 10 秒
-  const auto = useAutoRefresh({
-    storageKey: 'fn-xiaoya:console-refresh',
-    run: refreshAll,
-    defaultInterval: 10_000
-  })
   onMounted(() => {
-    // 首次加载用 start（会显示 loading），之后由定时器静默刷新
-    void auto.start()
+    void refreshAll()
   })
 </script>
 

@@ -11,13 +11,13 @@
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
-  import { useAutoRefresh } from '@/composables/useAutoRefresh'
   import { router } from '@/router'
   import {
     alistAction,
     fetchAddresses,
     fetchAlistImage,
     fetchAlistLogs,
+    eventStreamUrl,
     fetchAlistStatus,
     type AddressInfo,
     type AlistStatus
@@ -91,52 +91,67 @@
   const logsUnavailable = ref('')
   const logsReason = ref('')
 
-  /** 日志自动刷新间隔（毫秒）；0 表示不自动刷新。 */
-  const REFRESH_OPTIONS = [
-    { label: '不刷新', value: 0 },
-    { label: '5 秒', value: 5000 },
-    { label: '10 秒', value: 10000 },
-    { label: '30 秒', value: 30000 }
-  ] as const
-
-  // 默认 5 秒：看容器启动/报错时，5 秒能及时看到变化又不至于刷屏。
-  // 记住用户上次选择，避免每次进页面都要重设。
-  const AUTO_REFRESH_KEY = 'fn-xiaoya:log-refresh-interval'
-  const VALID_INTERVALS: number[] = REFRESH_OPTIONS.map((o) => o.value)
-
-  /**
-   * 读取上次选择。
-   *
-   * 注意不能直接 Number(localStorage.getItem(...))：没存过时得到的是
-   * Number(null) === 0，而 0 恰好是合法值（不刷新），会被误判成
-   * 「用户选择过不刷新」。必须先判空再转换。
-   */
-  function initialInterval(): number {
-    const raw = localStorage.getItem(AUTO_REFRESH_KEY)
-    if (raw === null) return 5000
-    const parsed = Number(raw)
-    return VALID_INTERVALS.includes(parsed) ? parsed : 5000
-  }
-
-  const autoRefresh = ref<number>(initialInterval())
-  let logTimer: ReturnType<typeof setInterval> | undefined
-
-  /**
-   * 拉取容器状态与镜像信息。
-   *
-   * @param silent 定时刷新时为真：不改按钮 loading。
-   *   否则每 10 秒右上角「刷新」都会闪一下，用户会误以为自己在点它。
-   */
-  async function load(silent = false) {
-    if (!silent) loading.value = true
+  /** 拉取容器状态与镜像信息。 */
+  async function load() {
+    loading.value = true
     try {
       // Docker 未就绪时状态接口会失败；不能因此让整页报错
       const [statusRes, imageRes] = await loadAll([fetchAlistStatus(), fetchAlistImage()])
       if (statusRes.data) status.value = statusRes.data.data
       if (imageRes.data) image.value = imageRes.data.data.image
     } finally {
-      if (!silent) loading.value = false
+      loading.value = false
     }
+  }
+
+  /** 容器日志 SSE；卸载时关闭。 */
+  let logStream: EventSource | undefined
+
+  /**
+   * 订阅容器日志实时推送。
+   *
+   * 服务端跑的是 `docker logs -f`，日志产生即推送；`snapshot` 用于首帧
+   * 与容器重建后的全量覆盖，`append` 只带来新行，前端追加即可。
+   */
+  function startLogStream() {
+    logStream = new EventSource(eventStreamUrl('/api/events/alist-log?service=alist'))
+    logStream.addEventListener('snapshot', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          logs?: string
+          unavailable?: string
+          reason?: string
+          snapshot?: boolean
+        }
+        // 只有带 logs 的快照才覆盖内容；纯「不可用」通知不能清空已有日志
+        if (typeof data.logs === 'string') {
+          logs.value = data.logs
+          void scrollLogsToBottom()
+        }
+        if (data.unavailable !== undefined) logsUnavailable.value = data.unavailable
+        if (data.reason !== undefined) logsReason.value = data.reason
+      } catch {
+        // 解析失败忽略本条
+      }
+    })
+    logStream.addEventListener('append', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { line?: string }
+        if (typeof data.line !== 'string') return
+        logs.value = logs.value === '' ? data.line : `${logs.value}\n${data.line}`
+        void scrollLogsToBottom()
+      } catch {
+        // 同上
+      }
+    })
+  }
+
+  /** 贴底（受「开启日志触底」开关控制）。 */
+  async function scrollLogsToBottom() {
+    if (!autoScroll.value) return
+    await nextTick()
+    const el = logsEl.value
+    if (el) el.scrollTop = el.scrollHeight
   }
 
   /** 提示里提到「应用日志」时，给一个能直接跳过去的入口。 */
@@ -165,17 +180,11 @@
   /** 日志请求进行中标记；与按钮 loading 分开，静默刷新也要防重入。 */
   let logsInFlight = false
 
-  /**
-   * 拉取容器日志。
-   *
-   * @param silent 定时刷新时为真：不改按钮 loading。
-   *   定时器每 5 秒触发一次，若每次都点亮「刷新日志」，
-   *   按钮会持续闪烁，看起来像一直在被点击。
-   */
-  async function loadLogs(silent = false) {
+  /** 拉取容器日志。 */
+  async function loadLogs() {
     if (logsInFlight) return
     logsInFlight = true
-    if (!silent) logsLoading.value = true
+    logsLoading.value = true
     try {
       const res = await fetchAlistLogs(200)
       logs.value = res.data.logs ?? ''
@@ -194,7 +203,7 @@
       const el = logsEl.value
       if (el && autoScroll.value) el.scrollTop = el.scrollHeight
       logsInFlight = false
-      if (!silent) logsLoading.value = false
+      logsLoading.value = false
     }
   }
 
@@ -210,42 +219,12 @@
     }
   }
 
-  /**
-   * 按当前间隔重建日志定时器。
-   *
-   * 单独一个定时器而不是并入状态轮询：日志请求体积比状态大，
-   * 用户可能希望状态 15 秒刷、日志只在需要时刷。
-   */
-  function restartLogTimer() {
-    if (logTimer !== undefined) {
-      clearInterval(logTimer)
-      logTimer = undefined
-    }
-    if (autoRefresh.value > 0) {
-      logTimer = setInterval(() => {
-        // 静默刷新：不动按钮 loading；防重入在 loadLogs 内部
-        void loadLogs(true)
-      }, autoRefresh.value)
-    }
-  }
-
-  // 切换下拉立即生效，不必等当前周期走完
-  watch(autoRefresh, (value) => {
-    // 记住选择；值来自下拉，一定是合法选项
-    localStorage.setItem(AUTO_REFRESH_KEY, String(value))
-    restartLogTimer()
-    // 刚从「不刷新」切到有间隔时，先取一次让用户马上看到新内容
-    if (autoRefresh.value > 0) void loadLogs(true)
+  onUnmounted(() => {
+    logStream?.close()
   })
 
-  // 容器状态也用同一套自动刷新机制，间隔同样可选
-  const stateAuto = useAutoRefresh({
-    storageKey: 'fn-xiaoya:alist-state-refresh',
-    run: () => load(true),
-    defaultInterval: 10_000
-  })
   onMounted(async () => {
-    await stateAuto.start()
+    await load()
     // 地址用于拼面板链接；失败不影响其它功能，因此不阻断
     try {
       const res = await fetchAddresses()
@@ -253,14 +232,9 @@
     } catch {
       addresses.value = null
     }
-    // 进入页面就取一次日志，否则要等到第一个周期才有内容
+    // 先用 REST 取一次（含不可用原因），再接 SSE 实时增量
     void loadLogs()
-    restartLogTimer()
-  })
-
-  onUnmounted(() => {
-    // 只清理日志定时器；状态定时器由 composable 自己清理
-    if (logTimer !== undefined) clearInterval(logTimer)
+    startLogStream()
   })
 </script>
 
@@ -339,16 +313,11 @@
     <GlassPanel title="容器日志" description="只读取最近 200 行，避免大日志拖慢页面">
       <template #header>
         <div class="alist__log-controls">
-          <ElCheckbox v-model="autoScroll" size="small"> 新日志滚动触底 </ElCheckbox>
-          <ElSelect v-model="autoRefresh" size="small" class="alist__interval">
-            <ElOption
-              v-for="opt in REFRESH_OPTIONS"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </ElSelect>
-          <ElButton size="small" :loading="logsLoading" @click="loadLogs()"> 刷新日志 </ElButton>
+          <span class="alist__auto-scroll">
+            <ElSwitch v-model="autoScroll" size="small" />
+            {{ autoScroll ? '开启日志触底' : '关闭日志触底' }}
+          </span>
+          <ElButton size="small" :loading="logsLoading" @click="loadLogs()"> 刷新 </ElButton>
         </div>
       </template>
       <pre ref="logsEl" class="alist__logs">{{ logDisplay }}</pre>

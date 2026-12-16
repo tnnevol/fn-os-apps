@@ -11,6 +11,7 @@
  * - 日志环形。长下载会产出大量进度行，只保留最近若干条，避免把磁盘写满。
  */
 import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import {
   createWriteStream,
@@ -27,8 +28,10 @@ import {
 import { isAbsolute, join, relative } from 'node:path'
 import { badRequest, conflict, notFound } from '../http/respond.mjs'
 import { extractWithGlue } from '../docker/manager.mjs'
-import { embyConfigDir, ensureDirs, isDev, mediaRoot, stateDir, tempDir, xiaoyaMediaDir } from '../paths.mjs'
+import { configDir, embyConfigDir, ensureDirs, isDev, mediaRoot, stateDir, tempDir, xiaoyaMediaDir } from '../paths.mjs'
 import { resolveMediaDir } from '../trim/media-dir.mjs'
+import { readSign } from '../config/sign.mjs'
+import { appendAppLog } from '../logs/app-log.mjs'
 import { metadataDownloadUrl } from '../alist/connectivity.mjs'
 
 const LOG_LIMIT = 400
@@ -112,6 +115,15 @@ export function freeBytes() {
 
 /** 任务表：id → 任务对象。 */
 const tasks = new Map()
+
+/**
+ * 任务变更事件。
+ *
+ * SSE 订阅方（/api/events/tasks）依赖它推送快照：进度、阶段、日志都
+ * 可能在任务执行中变化，轮询只会让面板和真实状态错开几秒。
+ */
+export const taskEvents = new EventEmitter()
+taskEvents.setMaxListeners(0)
 /** 当前运行中的任务 id。 */
 let runningId = null
 /** 已请求取消的任务 id。 */
@@ -239,12 +251,14 @@ function log(task, line) {
   if (task.logs.length > LOG_LIMIT) task.logs.splice(0, task.logs.length - LOG_LIMIT)
   task.logSeq = (task.logSeq ?? 0) + 1
   task.updatedAt = Date.now()
+  taskEvents.emit('change', task.id)
 }
 
 /** 更新任务字段并落盘。 */
 function patch(task, fields) {
   Object.assign(task, fields, { updatedAt: Date.now() })
   persist()
+  taskEvents.emit('change', task.id)
 }
 
 /* ── 查询 ─────────────────────────────────────────────── */
@@ -323,6 +337,122 @@ export function packagesStatus() {
       extracted,
     }
   })
+}
+
+/**
+ * 读取小雅上元数据文件的真实信息（大小、修改时间）。
+ *
+ * 面板的「本地大小」只说明有没有下载过；用户还需要知道远端包多大、
+ * 什么时候更新，才能判断该不该重下。数据来自小雅自己的 AList 接口：
+ * 它知道分享里的文件元信息，也带鉴权 token。
+ *
+ * 失败（容器未起、token 未生成、接口变更）一律返回 null，不阻塞列表。
+ *
+ * @param {string} name 包文件名
+ * @returns {Promise<{size: number, mtime: string|null}|null>} 远端信息
+ */
+/** 远端信息读取失败：同一原因只记一次，避免每次刷新都刷日志 */
+const remoteMetaWarnings = new Set()
+
+/**
+ * 记录一次远端读取失败。
+ *
+ * @param {string} reason 失败原因
+ */
+function warnRemoteMeta(reason) {
+  if (remoteMetaWarnings.has(reason)) return
+  remoteMetaWarnings.add(reason)
+  appendAppLog(`读取元数据信息失败：${reason}`, 'metadata')
+}
+
+async function remotePackageMeta(name) {
+  const viaApi = await remoteMetaViaApi(name)
+  if (viaApi !== null) return viaApi
+  // 接口不可用（token 未生成/被拒）时退回下载地址的 HEAD：CDN 会给 content-length
+  return remoteMetaViaHead(name)
+}
+
+/** AList 接口读取（路径信息最准确）。 */
+async function remoteMetaViaApi(name) {
+  let token = ''
+  try {
+    token = readFileSync(join(configDir, 'alist_auth_token.txt'), 'utf8').trim()
+  }
+  catch {
+    return null
+  }
+  if (token === '') return null
+
+  try {
+    const response = await fetch('http://127.0.0.1:5678/api/fs/get', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: token },
+      body: JSON.stringify({ path: `/元数据/${name}`, password: '' }),
+      signal: AbortSignal.timeout(3000),
+    })
+    const payload = await response.json().catch(() => null)
+    const data = payload?.data
+    if (payload?.code !== 200 || data === null || typeof data !== 'object') {
+      warnRemoteMeta(`接口返回 ${payload?.code ?? '非 JSON'}：${payload?.message ?? '无说明'}`)
+      return null
+    }
+    return {
+      size: typeof data.size === 'number' ? data.size : 0,
+      mtime: typeof data.modified === 'string' ? data.modified : null,
+    }
+  }
+  catch (error) {
+    warnRemoteMeta(error instanceof Error ? error.message : String(error))
+    return null
+  }
+}
+
+/** 通过下载地址 HEAD 拿大小与修改时间（需要签名，强制登录时同样适用）。 */
+async function remoteMetaViaHead(name) {
+  try {
+    const sign = readSign()
+    const url = `http://127.0.0.1:5678/d/${encodeURIComponent('元数据')}/${encodeURIComponent(name)}${sign.query ?? ''}`
+    /*
+     * 用 Range 只取 1 字节。
+     *
+     * CDN 对 HEAD 常常不给 content-length（分块传输），而磁盘/网盘后端
+     * 支持 Range：返回 206 时 content-range 里带着文件总大小，比 HEAD
+     * 稳定得多，也只消耗一个字节。
+     */
+    const response = await fetch(url, {
+      headers: { Range: 'bytes=0-0' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!response.ok && response.status !== 206) return null
+
+    const range = response.headers.get('content-range') ?? ''
+    const total = /\/(\d+)$/.exec(range)
+    const length = Number(total?.[1] ?? response.headers.get('content-length') ?? 0)
+    const modified = response.headers.get('last-modified')
+    if (!Number.isFinite(length) || length <= 0) return null
+    return {
+      size: length,
+      mtime: modified === null ? null : new Date(modified).toISOString(),
+    }
+  }
+  catch {
+    return null
+  }
+}
+
+/**
+ * 元数据包状态 + 远端文件信息。
+ *
+ * 与 packagesStatus 分开：远端查询要访问容器，容器没起时也不能让
+ * 列表接口失败或长时间等待，因此并发查询且每条 3 秒超时。
+ *
+ * @returns {Promise<Array<object>>} 包状态
+ */
+export async function packagesStatusWithMeta() {
+  const base = packagesStatus()
+  const metas = await Promise.all(base.map(pkg => remotePackageMeta(pkg.name)))
+  return base.map((pkg, index) => ({ ...pkg, remote: metas[index] }))
 }
 
 /* ── 创建与取消 ───────────────────────────────────────── */

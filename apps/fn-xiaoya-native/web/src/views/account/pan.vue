@@ -522,7 +522,7 @@
                 {{ aliStatusText }}
               </p>
               <div class="pan__actions">
-                <ElButton size="small" :loading="ali.polling" @click="pollAli"> 刷新状态 </ElButton>
+                <ElButton size="small" :loading="ali.polling" @click="pollAli"> 刷新 </ElButton>
                 <ElButton size="small" text @click="resetAli"> 重新生成 </ElButton>
               </div>
             </template>
@@ -559,7 +559,7 @@
               </p>
               <div class="pan__actions">
                 <ElButton size="small" :loading="openToken.polling" @click="pollOpenToken">
-                  刷新状态
+                  刷新
                 </ElButton>
                 <ElButton size="small" text @click="resetOpenToken"> 重新生成 </ElButton>
               </div>
@@ -662,7 +662,7 @@
                 {{ panStatusText }}
               </p>
               <div class="pan__actions">
-                <ElButton size="small" :loading="pan.polling" @click="poll115"> 刷新状态 </ElButton>
+                <ElButton size="small" :loading="pan.polling" @click="poll115"> 刷新 </ElButton>
                 <ElButton size="small" text @click="reset115"> 重新生成 </ElButton>
               </div>
             </template>

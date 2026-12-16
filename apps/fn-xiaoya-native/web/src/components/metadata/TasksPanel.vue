@@ -9,11 +9,16 @@
 -->
 
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onMounted, onUnmounted, ref } from 'vue'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
-  import { cancelTask, fetchTask, fetchTasks, type MetadataTask } from '@/api/xiaoya'
-  import { useAutoRefresh } from '@/composables/useAutoRefresh'
+  import {
+    cancelTask,
+    eventStreamUrl,
+    fetchTask,
+    fetchTasks,
+    type MetadataTask
+  } from '@/api/xiaoya'
 
   defineOptions({ name: 'TasksPanel' })
 
@@ -94,10 +99,17 @@
     loaded.value = true
   }
 
-  const auto = useAutoRefresh({ storageKey: 'fn-xiaoya:tasks-refresh', run: load })
-  // 解构到顶层：ref 挂在普通对象上时，模板不会自动解包
-  const manualLoading = auto.manualLoading
-  const doRefresh = auto.refresh
+  /** 手动刷新时的 loading；SSE 推送不动它 */
+  const manualLoading = ref(false)
+
+  async function doRefresh() {
+    manualLoading.value = true
+    try {
+      await load()
+    } finally {
+      manualLoading.value = false
+    }
+  }
 
   async function refreshDetail(id: string) {
     const res = await fetchTask(id)
@@ -107,6 +119,7 @@
   async function openDetail(row: MetadataTask) {
     await refreshDetail(row.id)
     drawer.value = true
+    startDetailStream(row.id)
   }
 
   async function cancel(row: MetadataTask) {
@@ -115,12 +128,67 @@
     await load()
   }
 
+  /** 任务列表 SSE */
+  let listStream: EventSource | undefined
+  /** 当前详情抽屉的 SSE；切换任务时重建 */
+  let detailStream: EventSource | undefined
+
+  /**
+   * 订阅任务列表。
+   *
+   * 服务端在任何任务的进度/阶段/日志变化后推一份列表快照，前端无需
+   * 定时轮询；断线时 EventSource 会自动重连（服务端给了 retry 2000）。
+   */
+  function startListStream() {
+    listStream = new EventSource(eventStreamUrl('/api/events/tasks'))
+    listStream.addEventListener('snapshot', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { tasks: MetadataTask[] }
+        tasks.value = data.tasks
+        loaded.value = true
+      } catch {
+        // 忽略单条异常
+      }
+    })
+  }
+
+  /** 订阅某个任务的进度与日志。 */
+  function startDetailStream(id: string) {
+    detailStream?.close()
+    detailStream = new EventSource(eventStreamUrl(`/api/events/tasks/${id}`))
+    detailStream.addEventListener('snapshot', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          task: (MetadataTask & { logs?: string[] }) | null
+          missing?: boolean
+        }
+        if (data.missing === true || data.task === null) {
+          drawer.value = false
+          return
+        }
+        // 只在同一个任务时覆盖，避免取消等操作后把别的详情顶掉
+        if (detail.value === null || detail.value.id === id) detail.value = data.task
+      } catch {
+        // 忽略单条异常
+      }
+    })
+  }
+
+  /** 关闭详情时断开对应的流，避免服务端为没人看的任务留通道。 */
+  function stopDetailStream() {
+    detailStream?.close()
+    detailStream = undefined
+  }
+
   onMounted(() => {
-    // start 内部先拉一次再启动定时器
-    void auto.start()
+    void load()
+    startListStream()
   })
 
-  // onUnmounted 的时间清理由 composable 负责
+  onUnmounted(() => {
+    listStream?.close()
+    stopDetailStream()
+  })
 </script>
 
 <template>
@@ -193,6 +261,7 @@
       :title="detail ? `任务日志 — ${detail.label}` : '任务日志'"
       size="560px"
       :append-to-body="true"
+      @close="stopDetailStream"
     >
       <template v-if="detail">
         <ElDescriptions :column="1" size="small" border>

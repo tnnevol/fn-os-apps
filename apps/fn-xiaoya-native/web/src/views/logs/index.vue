@@ -11,8 +11,7 @@
   import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
-  import { fetchAppLog } from '@/api/xiaoya'
-  import { useAutoRefresh } from '@/composables/useAutoRefresh'
+  import { eventStreamUrl, fetchAppLog } from '@/api/xiaoya'
 
   defineOptions({ name: 'AppLogs' })
 
@@ -68,14 +67,49 @@
     if (el) el.scrollTop = el.scrollHeight
   }
 
+  /** SSE 连接；页面卸载时关闭，浏览器会自动重连断开的流。 */
+  let stream: EventSource | undefined
+
+  /**
+   * 应用日志变化由服务端推送。
+   *
+   * 事件只有一种 `snapshot`（服务端在 250ms 窗口内合并多次文件变化），
+   * 直接拿整段尾部日志覆盖即可，不需要前端合并行，也就不会出现
+   * 「刷新后旧行还在」这类状态错位。
+   */
+  function startStream() {
+    stream = new EventSource(eventStreamUrl('/api/events/app-log'))
+    stream.addEventListener('snapshot', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          logs: string
+          available: boolean
+          reason?: string
+          size: number
+          path: string
+        }
+        logs.value = data.logs
+        available.value = data.available
+        reason.value = data.reason ?? ''
+        size.value = data.size ?? 0
+        path.value = data.path
+        loading.value = false
+      } catch {
+        // 单条事件解析失败不该打断流
+      }
+    })
+  }
+
   async function load() {
     // 一次取 1000 行：排查「启动失败」通常要看上下文，200 行常被截断
+    loading.value = true
     const res = await fetchAppLog(1000)
     logs.value = res.data.logs
     path.value = res.data.path
     available.value = res.data.available
     reason.value = res.data.reason ?? ''
     size.value = res.data.size ?? 0
+    loading.value = false
     await scrollToBottom()
   }
 
@@ -84,12 +118,8 @@
     void scrollToBottom()
   })
 
-  // 定时刷新不点亮按钮，手动点才转圈（与容器日志页保持一致）
-  const auto = useAutoRefresh({ storageKey: 'fn-xiaoya:app-log-refresh', run: load })
-  const interval = auto.interval
-  const options = auto.options
-  const manualLoading = auto.manualLoading
-  const refresh = auto.refresh
+  /** 手动刷新时的 loading（SSE 推送不动它） */
+  const loading = ref(false)
 
   async function copy() {
     try {
@@ -104,11 +134,14 @@
   onMounted(() => {
     updateHeight()
     window.addEventListener('resize', updateHeight)
-    void auto.start()
+    // 先用 REST 拿一次（SSE 建连前也可能已有日志），再接实时推送
+    void load()
+    startStream()
   })
 
   onUnmounted(() => {
     window.removeEventListener('resize', updateHeight)
+    stream?.close()
   })
 </script>
 
@@ -117,15 +150,7 @@
     <GlassPanel title="应用日志" :description="`来源：${path || '应用数据目录 / server.log'}`">
       <template #header>
         <div class="app-log__header">
-          <ElSelect v-model="interval" size="small" class="app-log__interval">
-            <ElOption
-              v-for="item in options"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </ElSelect>
-          <ElButton size="small" :loading="manualLoading" @click="refresh"> 刷新 </ElButton>
+          <ElButton size="small" :loading="loading" @click="load"> 刷新 </ElButton>
           <ElButton size="small" :disabled="logs === ''" @click="copy"> 复制 </ElButton>
         </div>
       </template>
@@ -146,7 +171,10 @@
       <div class="app-log__footer">
         <div class="app-log__switches">
           <ElCheckbox v-model="wrap" size="small"> 自动换行 </ElCheckbox>
-          <ElCheckbox v-model="autoScroll" size="small"> 新日志滚动触底 </ElCheckbox>
+          <span class="app-log__auto-scroll">
+            <ElSwitch v-model="autoScroll" size="small" />
+            {{ autoScroll ? '开启日志触底' : '关闭日志触底' }}
+          </span>
         </div>
         <span class="app-log__meta">
           <template v-if="size > 0">文件大小 {{ formatSize(size) }} · </template>
@@ -182,10 +210,6 @@
       display: flex;
       gap: 8px;
       align-items: center;
-    }
-
-    &__interval {
-      width: 96px;
     }
 
     &__alert {
@@ -233,6 +257,15 @@
       display: flex;
       gap: 16px;
       align-items: center;
+    }
+
+    &__auto-scroll {
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+      cursor: pointer;
     }
 
     &__meta {

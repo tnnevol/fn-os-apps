@@ -861,3 +861,31 @@ test('健康检查：容器内地址映射为宿主可探测地址', async () =>
   assert.equal(hostProbeUrl('http://auth.xiaoya.pro/api/ali_open/refresh'), 'http://auth.xiaoya.pro/api/ali_open/refresh')
   assert.equal(hostProbeUrl(''), '')
 })
+
+test('115 清理：填回收站密码后自动开启，已有模式不覆盖', async () => {
+  const cleaner = await import('../app/server/alist/cleaner.mjs')
+
+  cleaner.writeCleanerConfig('off')
+  assert.equal(cleaner.enableRecycleCleanerIfNeeded(''), false)
+  assert.equal(cleaner.readCleanerConfig().enabled, false)
+
+  assert.equal(cleaner.enableRecycleCleanerIfNeeded('pw'), true)
+  assert.equal(cleaner.readCleanerConfig().mode, 'only_recyclebin')
+
+  // 已是标准模式时不再改动用户选择
+  cleaner.writeCleanerConfig('standard')
+  assert.equal(cleaner.enableRecycleCleanerIfNeeded('pw2'), false)
+  assert.equal(cleaner.readCleanerConfig().mode, 'standard')
+
+  cleaner.writeCleanerConfig('off')
+})
+
+test('元数据包：连不上小雅时 remote 为 null，列表不失败', async () => {
+  const { packagesStatusWithMeta } = await import('../app/server/tasks/engine.mjs')
+  const list = await packagesStatusWithMeta()
+  assert.ok(Array.isArray(list) && list.length > 0)
+  for (const item of list) {
+    assert.ok('remote' in item, '每个包都应带 remote 字段')
+    assert.ok(item.remote === null || typeof item.remote.size === 'number')
+  }
+})

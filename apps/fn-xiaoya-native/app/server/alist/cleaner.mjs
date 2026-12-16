@@ -258,6 +258,23 @@ export function writeCleanerConfig(mode) {
   return { mode, enabled: true }
 }
 
+/**
+ * 填写 115 回收站密码后自动开启「只清回收站」。
+ *
+ * 密码只在清理回收站时用得上；要求用户再去找一次开关是多余步骤。
+ * 已经开了别的模式就不动它——不覆盖用户的选择。
+ *
+ * @param {string} password 本次写入的回收站密码
+ * @returns {boolean} 是否发生了自动开启
+ */
+export function enableRecycleCleanerIfNeeded(password) {
+  if (typeof password !== 'string' || password === '') return false
+  const current = readCleanerConfig()
+  if (current.enabled) return false
+  writeCleanerConfig('only_recyclebin')
+  return true
+}
+
 /** 配置文件路径（放在小雅配置目录下，应用与容器共享同一份）。 */
 function cleanerConfigPath() {
   return join(configDir, '115_cleaner_mode.txt')

@@ -64,6 +64,8 @@ export interface MetadataPackage {
   downloaded: boolean
   incomplete: boolean
   extracted: boolean
+  /** 小雅上的元数据文件信息；连不上或未就绪时为 null */
+  remote?: { size: number; mtime: string | null } | null
 }
 
 /** 任务摘要。 */
@@ -271,6 +273,21 @@ export interface MediaEntry {
   type: 'dir' | 'file'
   size: number
   mtime: string | null
+}
+
+/**
+ * SSE 事件地址。
+ *
+ * EventSource 不经过 axios，需要自己拼应用前缀：生产是
+ * `/app/fn-xiaoya-native/api/events/...`，开发是 `/api/events/...`。
+ *
+ * @param {string} path 以 / 开头的接口路径
+ * @returns {string} 可直接交给 EventSource 的地址
+ */
+export function eventStreamUrl(path: string) {
+  const base = (import.meta.env.VITE_API_URL as string | undefined) ?? '/'
+  const normalized = base.endsWith('/') ? base : `${base}/`
+  return `${normalized}${path.replace(/^\/+/, '')}`
 }
 
 /**

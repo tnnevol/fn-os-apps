@@ -8,6 +8,7 @@ import { createServer } from 'node:http'
 import { AppError, normalizeError, notFound } from './respond.mjs'
 import { resolveUser } from './auth.mjs'
 import { isAlistProxyPath, proxyToAlist } from './alist-proxy.mjs'
+import { RAW_RESPONSE } from '../logs/stream.mjs'
 import { stripGatewayPrefix } from '../paths.mjs'
 
 /** 请求体上限：配置项都很小，超过 1MB 一定是异常请求。 */
@@ -122,7 +123,12 @@ export function createApp({ router, staticHandler }) {
         const query = Object.fromEntries(url.searchParams.entries())
         const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req)
 
-        const result = await matched.handler({ req, user, params: matched.params, query, body })
+        const result = await matched.handler({ req, res, user, params: matched.params, query, body })
+        /*
+         * SSE 一类的长连接自己写响应并保持打开：不能再套 JSON 信封，
+         * 否则会把事件流覆盖掉。约定用 RAW_RESPONSE 标记。
+         */
+        if (result === RAW_RESPONSE) return
         sendJson(res, 200, result ?? { code: 0, message: 'ok', data: null })
       }
       catch (error) {

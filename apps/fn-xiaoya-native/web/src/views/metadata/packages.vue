@@ -21,7 +21,6 @@
   import TasksPanel from '@/components/metadata/TasksPanel.vue'
   import MediaBrowser from '@/components/media/MediaBrowser.vue'
   import { loadAll } from '@/utils/loadAll'
-  import { useAutoRefresh } from '@/composables/useAutoRefresh'
   import {
     createTask,
     deleteArchive,
@@ -104,6 +103,18 @@
     void router.push('/settings/general')
   }
 
+  /**
+   * 远端修改时间（RFC3339）→ 本地可读。
+   *
+   * 解析失败时原样返回，避免整列变成 Invalid Date。
+   */
+  function formatTime(value: string): string {
+    const time = new Date(value)
+    if (Number.isNaN(time.getTime())) return value
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`
+  }
+
   function formatBytes(bytes: number): string {
     if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
     const units = ['B', 'KB', 'MB', 'GB', 'TB']
@@ -173,18 +184,20 @@
     await load()
   }
 
-  // 容量与包状态会变化，用可配置自动刷新代替写死的 10 秒
-  const auto = useAutoRefresh({
-    storageKey: 'fn-xiaoya:packages-refresh',
-    run: load,
-    defaultInterval: 10_000
-  })
-  const refreshInterval = auto.interval
-  const refreshOptions = auto.options
-  const doRefresh = auto.refresh
+  /** 手动刷新时的 loading：列表变化不再靠定时器，由用户或操作后主动拉 */
+  const manualLoading = ref(false)
+
+  async function doRefresh() {
+    manualLoading.value = true
+    try {
+      await load()
+    } finally {
+      manualLoading.value = false
+    }
+  }
 
   onMounted(() => {
-    void auto.start()
+    void load()
   })
 </script>
 
@@ -250,18 +263,7 @@
     <GlassPanel title="元数据包" description="同一时间只允许一个任务运行" :flush="false">
       <template #header>
         <div class="packages__controls">
-          <span class="packages__label">自动刷新</span>
-          <ElSelect v-model="refreshInterval" size="small" class="packages__interval">
-            <ElOption
-              v-for="opt in refreshOptions"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </ElSelect>
-          <ElButton size="small" :loading="auto.manualLoading.value" @click="doRefresh()">
-            刷新
-          </ElButton>
+          <ElButton size="small" :loading="manualLoading" @click="doRefresh()"> 刷新 </ElButton>
         </div>
       </template>
 
@@ -277,6 +279,19 @@
         <ElTableColumn label="本地大小" width="110">
           <template #default="{ row }">
             {{ row.size > 0 ? formatBytes(row.size) : '—' }}
+          </template>
+        </ElTableColumn>
+        <!-- 远端信息：连上小雅才有，用来判断「包多大、什么时候更新过」 -->
+        <ElTableColumn label="元数据大小" width="120">
+          <template #default="{ row }">
+            <span v-if="row.remote">{{ formatBytes(row.remote.size) }}</span>
+            <span v-else class="packages__muted">—</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="修改时间" width="170">
+          <template #default="{ row }">
+            <span v-if="row.remote?.mtime">{{ formatTime(row.remote.mtime) }}</span>
+            <span v-else class="packages__muted">—</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="状态" width="120">
@@ -370,15 +385,6 @@
       align-items: center;
     }
 
-    &__label {
-      font-size: 12px;
-      color: var(--el-text-color-secondary);
-    }
-
-    &__interval {
-      width: 104px;
-    }
-
     &__capacity {
       display: flex;
       flex-direction: column;
@@ -414,6 +420,10 @@
         font-size: 11px;
         color: var(--el-text-color-secondary);
       }
+    }
+
+    &__muted {
+      color: var(--el-text-color-placeholder);
     }
 
     &__hint {

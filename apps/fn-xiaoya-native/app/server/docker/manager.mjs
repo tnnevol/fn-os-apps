@@ -412,6 +412,50 @@ export function tvTokenUrlFor(image, localIp = localAddress()) {
   return `http://${localIp}:34278${TV_TOKEN_PATH}`
 }
 
+/**
+ * 流式跟随容器日志（供 SSE 使用）。
+ *
+ * 用 `docker logs -f` 而不是轮询：容器输出是行流，服务端只要保持一条
+ * 管道，SSE 就能在日志产生的那一刻推给前端，不必每隔几秒重读整段。
+ *
+ * @param {'alist'|'tvtoken'} service 服务标识
+ * @param {object} handlers 回调
+ * @param {(line: string) => void} handlers.onLine 每读到一行调用一次
+ * @param {(reason: string) => void} [handlers.onError] 启动失败时调用
+ * @param {() => void} [handlers.onEnd] 管道结束（容器停止/删除）时调用
+ * @returns {{stop: () => void}} 可用于主动断开
+ */
+export function streamContainerLogs(service, { onLine, onError, onEnd }) {
+  const container = service === 'tvtoken' ? TV_TOKEN_CONTAINER : alistContainer
+  /*
+   * 只跟随新输出（--tail 0）：历史由调用方发一次快照。
+   * 若带 --tail 200，容器重建时管道重启会把这 200 行重新吐一遍，
+   * 订阅方追加后就出现重复日志。
+   */
+  const child = spawn('docker', ['logs', '-f', '--tail', '0', container], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+
+  let buffer = ''
+  const handle = (chunk) => {
+    buffer += chunk.toString('utf8')
+    const lines = buffer.split('\n')
+    // 最后一段可能是半行，留到下一个 chunk
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      const text = stripAnsi(line)
+      if (text.trim() !== '') onLine(text)
+    }
+  }
+
+  child.stdout?.on('data', handle)
+  child.stderr?.on('data', handle)
+  child.on('error', (error) => onError?.(error.message))
+  child.on('close', () => onEnd?.())
+
+  return { stop: () => child.kill('SIGTERM') }
+}
+
 /** 执行 compose 子命令（固定 `--project-directory` 与项目名）。 */
 async function runCompose(subcommand, extraArgs = [], options) {
   writeCompose(readAlistImage())
@@ -431,7 +475,7 @@ async function runCompose(subcommand, extraArgs = [], options) {
  * 容器日志里常有 `\x1b[36mINFO\x1b[0m` 这类着色标记，在 <pre> 里会原样
  * 显示成 `[36mINFO[0m`，比不加颜色更难读。面板只做纯文本展示，直接剥掉。
  */
-function stripAnsi(text) {
+export function stripAnsi(text) {
   // 这里必须直接匹配 ESC(0x1B)/BEL(0x07) 等控制字符与 CSI 的取值范围，
   // 用字符类简写反而表达不了，故对以下三条规则豁免对应 lint。
   /* eslint-disable no-control-regex, regexp/no-obscure-range */

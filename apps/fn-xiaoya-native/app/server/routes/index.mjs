@@ -21,14 +21,14 @@ import {
   readAlistImage,
   writeAlistImage,
 } from '../docker/manager.mjs'
-import { cancelTask, cleanupArchive, createTask, getTask, listTasks, packagesStatus } from '../tasks/engine.mjs'
+import { cancelTask, cleanupArchive, createTask, getTask, listTasks, packagesStatus, packagesStatusWithMeta } from '../tasks/engine.mjs'
 import { create115Qr, createAlipanQr, DEFAULT_QRCODE_APP, poll115Qr, pollAlipanQr, QRCODE_APPS } from '../auth/pan.mjs'
 import { createOpenTokenQr, pollOpenTokenQr } from '../auth/open-token.mjs'
 import { createFolder as createAliyunFolder, listFolders, resetTokenCache } from '../auth/aliyun-fs.mjs'
 import { checkAllCredentials } from '../auth/health-check.mjs'
 import { transferDriveType } from '../auth/aliyun-fs.mjs'
 import { appDest, configDir, isDev, mediaRoot, pkgVar, tempDir } from '../paths.mjs'
-import { CLEANER_MODES, readCleanerConfig, runCleaner, writeCleanerConfig } from '../alist/cleaner.mjs'
+import { CLEANER_MODES, enableRecycleCleanerIfNeeded, readCleanerConfig, runCleaner, writeCleanerConfig } from '../alist/cleaner.mjs'
 import { metadataDownloadUrl, probeConnectivity } from '../alist/connectivity.mjs'
 import {
   readDockerAddress,
@@ -51,6 +51,7 @@ import { listMirrors, pickFastestMirror, resetMirrorCache } from '../sync/mirror
 import { fetchTree } from '../sync/tree.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
 import { readAppLog } from '../logs/app-log.mjs'
+import { appLogSse, containerLogSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { startSync, syncSnapshot } from '../sync/task.mjs'
 import {
@@ -371,8 +372,20 @@ export function registerRoutes(router) {
       if (switches.tvTokenConnector === false) delete switches.tvTokenConnector
     }
 
+    /*
+     * 填了 115 回收站密码就自动开启回收站清理。
+     *
+     * 密码本身没有独立用途——它只在清理回收站时用得上。要求用户再去找
+     * 「115 清理」开关属于多余步骤，这里直接切到「只清回收站」模式
+     * （不动「最近接收」，避免替用户删别的东西）。
+     */
+    const notes = []
+    if (enableRecycleCleanerIfNeeded(values?.recyclePassword) === true) {
+      notes.push('已自动开启 115 回收站清理（只清回收站模式）')
+    }
+
     const restart = await restartIfNeeded(values, switches)
-    return ok({ results: result, restart, connector })
+    return ok({ results: result, restart, connector, notes })
   })
 
   /* ── 小雅容器 ─────────────────────────────────────── */
@@ -393,6 +406,23 @@ export function registerRoutes(router) {
     const service = query.service === 'tvtoken' ? 'tvtoken' : 'alist'
     return ok(await alistLogs(Number.isNaN(tail) ? 200 : tail, service))
   })
+
+  /* ── 实时事件（SSE） ───────────────────────────────── */
+
+  /** 应用日志：服务端监听 server.log，变化即推。 */
+  router.get('/api/events/app-log', async ctx => appLogSse(ctx))
+
+  /** 容器日志：跟随 docker logs -f，逐行推送。 */
+  router.get('/api/events/alist-log', async ctx => {
+    const service = ctx.query.service === 'tvtoken' ? 'tvtoken' : 'alist'
+    return containerLogSse(ctx, service)
+  })
+
+  /** 任务列表：任何任务进度/阶段变化都会推送新快照。 */
+  router.get('/api/events/tasks', async ctx => tasksSse(ctx))
+
+  /** 单任务：进度与日志实时推送。 */
+  router.get('/api/events/tasks/:id', async ctx => taskDetailSse(ctx, ctx.params.id))
 
   router.get('/api/alist/image', async () => ok({ image: readAlistImage() }))
 
@@ -631,7 +661,7 @@ export function registerRoutes(router) {
 
   /* ── 元数据任务 ───────────────────────────────────── */
 
-  router.get('/api/metadata/packages', async () => ok({ packages: packagesStatus() }))
+  router.get('/api/metadata/packages', async () => ok({ packages: await packagesStatusWithMeta() }))
 
   router.get('/api/metadata/tasks', async () => ok({ tasks: listTasks() }))
 
