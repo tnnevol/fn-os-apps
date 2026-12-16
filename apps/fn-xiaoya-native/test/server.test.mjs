@@ -805,7 +805,7 @@ test('compose：默认同时创建小雅与 TV Token 连接器，并写换取地
   assert.match(yaml, /container_name: fn-xiaoya-alist/)
   assert.match(yaml, /ddsderek\/xiaoya-glue:aliyuntvtoken_connector/)
   assert.match(yaml, /container_name: fn-xiaoya-aliyuntvtoken/)
-  assert.match(yaml, /127\.0\.0\.1:34278:34278/)
+  assert.match(yaml, /"34278:34278"/)
 
   // 换取地址由应用在启动前决定（用户不再手动配置）
   const tvFile = join(paths.configDir, 'open_tv_token_url.txt')
@@ -824,7 +824,7 @@ test('compose：默认同时创建小雅与 TV Token 连接器，并写换取地
   store.writeSwitches({ tvTokenConnector: true })
   decision = await manager.ensureTvTokenEndpoint({ probe: okProbe })
   assert.equal(decision.usedTvToken, true)
-  assert.match(readFileSync(tvFile, 'utf8'), /http:\/\/aliyuntvtoken:34278\/oauth\/alipan\/token/)
+  assert.match(readFileSync(tvFile, 'utf8'), /:34278\/oauth\/alipan\/token/)
 
   // 开关打开但连接器不可用 → 回退公共换取服务，并说明原因
   const failProbe = async () => ({ ok: false, message: '500' })
@@ -838,8 +838,16 @@ test('compose：默认同时创建小雅与 TV Token 连接器，并写换取地
   await manager.ensureTvTokenEndpoint({ probe: okProbe })
   assert.match(readFileSync(tvFile, 'utf8'), /custom\.example\.com/)
 
-  assert.equal(manager.tvTokenUrlFor('xiaoyaliu/alist:latest'), 'http://aliyuntvtoken:34278/oauth/alipan/token')
-  assert.equal(manager.tvTokenUrlFor('xiaoyaliu/alist:hostmode'), 'http://127.0.0.1:34278/oauth/alipan/token')
+  // 地址随网络方式：bridge 用局域网 IP（脚本的 set_local_ip 分支），
+  // hostmode 用回环地址；都指向同一个连接器端点
+  assert.equal(
+    manager.tvTokenUrlFor('xiaoyaliu/alist:latest', '192.168.1.9'),
+    'http://192.168.1.9:34278/oauth/alipan/token',
+  )
+  assert.equal(
+    manager.tvTokenUrlFor('xiaoyaliu/alist:hostmode', '192.168.1.9'),
+    'http://127.0.0.1:34278/oauth/alipan/token',
+  )
 
   store.writeSwitches({ tvTokenConnector: false })
 })

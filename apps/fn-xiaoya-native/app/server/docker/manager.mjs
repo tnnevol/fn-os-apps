@@ -21,17 +21,24 @@ import { AppError, badRequest, conflict, serverError } from '../http/respond.mjs
 const TV_TOKEN_IMAGE = 'ddsderek/xiaoya-glue:aliyuntvtoken_connector'
 export const TV_TOKEN_CONTAINER = 'fn-xiaoya-aliyuntvtoken'
 
+/** compose 里的服务名：compose 子命令按服务名寻址，不是容器名。 */
+const TV_TOKEN_SERVICE = 'aliyuntvtoken'
+
 /**
- * 小雅容器内应有的 Open Token 换取地址。
+ * 连接器地址的兜底值（探测不到本机 IP 时使用）。
  *
- * 用 compose 服务名：两个容器在同一个项目网络里，`aliyuntvtoken` 由
- * Docker 内置 DNS 解析，不依赖 docker0 地址（172.17.0.1 在不同安装方式
- * 下未必是宿主），也不用给容器加 host-gateway。
+ * 正常路径由 tvTokenUrlFor 按网络方式生成：
+ * - bridge：`http://<本机局域网 IP>:34278/oauth/alipan/token`
+ *   （与脚本 set_local_ip 分支一致，容器经宿主机已发布端口访问）
+ * - hostmode：`http://127.0.0.1:34278/oauth/alipan/token`
+ *   （小雅本身在宿主网络，直接走回环）
  *
- * 宿主侧的健康检查不能解析这个名字，读日志时用 hostProbeUrl 换成
- * 127.0.0.1:34278（连接器把端口绑定到回环）。见 auth/health-check.mjs。
+ * 服务名只在探测不到任何网卡地址时启用，保证同 compose 网络内仍可用。
  */
 export const TV_TOKEN_URL = 'http://aliyuntvtoken:34278/oauth/alipan/token'
+
+/** 连接器接口路径（脚本里固定为这个端点）。 */
+const TV_TOKEN_PATH = '/oauth/alipan/token'
 
 /** 允许的容器动作：路由只能从这里选，不接受任意命令。 */
 export const ALIST_ACTIONS = new Set(['start', 'stop', 'restart', 'update'])
@@ -102,6 +109,16 @@ function normalizeDockerSpawnError(error) {
 function composeYaml({ image, ports }) {
   const portLines = ports.map(p => `      - "${p}"`).join('\n')
   /*
+   * 连接器端口与小雅网络方式对齐（对应脚本 get_default_network）：
+   * - bridge：`-p 34278:34278`，容器经宿主机 docker0/LAN 地址访问；
+   * - hostmode：连接器同样要能被宿主回环访问，只绑 127.0.0.1 即可，
+   *   避免把令牌接口暴露到局域网。
+   */
+  const hostMode = image === 'xiaoyaliu/alist:hostmode'
+  const tvPortLine = hostMode
+    ? '      - "127.0.0.1:34278:34278"'
+    : '      - "34278:34278"'
+  /*
    * 两个服务：
    * - alist：小雅本体；
    * - aliyuntvtoken：阿里云盘 TV Token 授权连接器（上游脚本 5-5）。
@@ -111,8 +128,8 @@ function composeYaml({ image, ports }) {
    * 网络内小雅用服务名访问它，且随应用一起启停，不会出现「小雅活着、
    * 连接器忘了起」的半残状态。
    *
-   * 它不需要对外暴露端口：只有小雅容器要访问。宿主侧的健康检查走
-   * 127.0.0.1:34278，因此仍映射到宿主，但只绑定回环地址。
+   * 端口与脚本一致：bridge 发布为 34278:34278（小雅经宿主机地址访问），
+   * hostmode 只绑回环（小雅本就在宿主网络）。
    */
   return `# 由 fn-xiaoya-native 自动生成，请勿手工编辑（应用每次启动会覆盖）。
 # 生成来源：apps/fn-xiaoya-native/app/server/docker/manager.mjs
@@ -143,8 +160,7 @@ ${portLines}
     profiles: ["tvtoken"]
     restart: unless-stopped
     ports:
-      # 只绑定回环：宿主健康检查用，不对局域网暴露
-      - "127.0.0.1:34278:34278"
+${tvPortLine}
     environment:
       TZ: Asia/Shanghai
 `
@@ -267,13 +283,13 @@ function readFileIfExists(path) {
  */
 export async function applyTvTokenConnector(enabled) {
   if (enabled) {
-    await runCompose('up', ['-d', TV_TOKEN_CONTAINER], { timeoutMs: 600_000 })
+    await runCompose('up', ['-d', TV_TOKEN_SERVICE], { timeoutMs: 600_000 })
     const decision = await decideTvTokenAfterStart()
     return { message: decision.message }
   }
 
   try {
-    await runCompose('rm', ['-s', '-f', TV_TOKEN_CONTAINER], { timeoutMs: 120_000 })
+    await runCompose('rm', ['-s', '-f', TV_TOKEN_SERVICE], { timeoutMs: 120_000 })
   }
   catch {
     // 容器本来就不存在时 compose 会报错，不影响后续切回公共地址
@@ -375,11 +391,25 @@ export async function ensureTvTokenEndpoint(options = {}) {
  * @param {string} image 小雅镜像
  * @returns {string} 容器内可访问的换取地址
  */
-export function tvTokenUrlFor(image) {
-  const hostMode = image === 'xiaoyaliu/alist:hostmode'
-  return hostMode
-    ? 'http://127.0.0.1:34278/oauth/alipan/token'
-    : TV_TOKEN_URL
+export function tvTokenUrlFor(image, localIp = localAddress()) {
+  /*
+   * 与脚本 5-5 的写入方式对齐：
+   * - hostmode：小雅本身用宿主网络，连接器绑 127.0.0.1，写回环地址；
+   * - bridge：小雅在容器网络里，只能经宿主机访问已发布的 34278，
+   *   因此写「本机局域网 IP:34278」（脚本在同场景也是落到 set_local_ip）。
+   *
+   * 脚本还会先试 docker0（172.17.0.1）；飞牛这套 Docker 没启默认
+   * docker0 网桥（应用地址列表里只有 br-* 自定义网桥），该候选不可用，
+   * 直接走局域网地址即可。
+   */
+  if (image === 'xiaoyaliu/alist:hostmode') {
+    return `http://127.0.0.1:34278${TV_TOKEN_PATH}`
+  }
+  if (typeof localIp !== 'string' || localIp === '') {
+    // 探测不到地址时退回服务名，至少同一 compose 网络内可用
+    return TV_TOKEN_URL
+  }
+  return `http://${localIp}:34278${TV_TOKEN_PATH}`
 }
 
 /** 执行 compose 子命令（固定 `--project-directory` 与项目名）。 */

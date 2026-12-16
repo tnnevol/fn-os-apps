@@ -145,7 +145,11 @@ async function checkOpenToken() {
    * 会把公共地址也标成「TV 连接器」，结论就对不上了。
    */
   const configured = secret('tvTokenUrl')
-  const isTvEndpoint = /aliyuntvtoken|127\.0\.0\.1:34278/.test(configured)
+  /*
+   * 连接器地址随网络方式不同：hostmode 是 127.0.0.1:34278，bridge 是
+   * 局域网 IP:34278；共同特征是 34278 端口 + /oauth/alipan/token 端点。
+   */
+  const isTvEndpoint = /:34278\/oauth\/alipan\/token|aliyuntvtoken/.test(configured)
   const tvEndpoint = isTvEndpoint ? hostProbeUrl(configured) : ''
   const publicEndpoint = secret('opentokenUrl') || 'http://auth.xiaoya.pro/api/ali_open/refresh'
 
