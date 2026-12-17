@@ -94,6 +94,19 @@
     dialog.value = true
   }
 
+  /**
+   * 行内「更多」菜单。
+   *
+   * @param {'create'|'rename'} command 操作
+   */
+  function onMore(raw: unknown, command: string) {
+    if (command === 'create') {
+      openCreate()
+      return
+    }
+    if (command === 'rename') openRename(asEntry(raw))
+  }
+
   function openRename(row: MediaEntry) {
     dialogMode.value = 'rename'
     dialogName.value = row.name
@@ -213,13 +226,14 @@
             打开
           </ElButton>
           <ElButton size="small" text type="danger" @click="remove(asEntry(row))"> 删除 </ElButton>
-          <ElDropdown trigger="click" @command="() => openRename(asEntry(row))">
+          <ElDropdown trigger="click" @command="(cmd: string) => onMore(row, cmd)">
             <ElButton size="small" text class="browser__more">
               <ElIcon><MoreFilled /></ElIcon>
             </ElButton>
             <template #dropdown>
               <ElDropdownMenu>
-                <ElDropdownItem>重命名</ElDropdownItem>
+                <ElDropdownItem command="create"> 新建文件夹 </ElDropdownItem>
+                <ElDropdownItem command="rename"> 重命名 </ElDropdownItem>
               </ElDropdownMenu>
             </template>
           </ElDropdown>
