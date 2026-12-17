@@ -56,10 +56,25 @@ async function getSdk(): Promise<TrimApp | null> {
       // 「当前环境无法加载飞牛 SDK」——但 SDK 实例已经构造成功，
       // openFileManager 仍然可用。握手失败只影响是否等得到结论，
       // 是否独立浏览器交给 resolveStandalone() 用 iframe 事实判断。
+      let readyOk = false
       try {
         await withTimeout(sdk.ready(), 9_000)
+        readyOk = true
       } catch {
         // 保留 sdk：宿主内嵌场景下直接调用页面能力仍然有效
+      }
+      if (!readyOk) {
+        /*
+         * 首次握手可能赶在宿主监听器就绪之前（真机表现为
+         * 「Connection timed out after 1500ms」，之后每次调用都复用
+         * 这个已失败的 initPromise）。主动 reconnect 一次让 SDK 重新
+         * 发起 SYN，成功后再缓存实例。
+         */
+        try {
+          await withTimeout(sdk.reconnectHost(), 9_000)
+        } catch {
+          // 仍失败时由具体调用返回错误，不在这里阻断
+        }
       }
       return sdk
     } catch {
@@ -343,10 +358,20 @@ export async function openPathInFileManager(
   try {
     await sdk.openFileManager(path)
     return { supported: true }
-  } catch (error) {
-    return {
-      supported: false,
-      reason: error instanceof Error ? error.message : String(error)
+  } catch {
+    /*
+     * 首次调用常因宿主握手尚未建立而超时（Connection timed out after
+     * 1500ms）。重建连接后重试一次，仍失败才把原因交给用户。
+     */
+    try {
+      await sdk.reconnectHost()
+      await sdk.openFileManager(path)
+      return { supported: true }
+    } catch (retryError) {
+      return {
+        supported: false,
+        reason: retryError instanceof Error ? retryError.message : String(retryError)
+      }
     }
   }
 }

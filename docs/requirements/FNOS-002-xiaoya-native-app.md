@@ -176,3 +176,4 @@ lastVerified: 2026-12-15
 | 2026-12-17 | 修复 TV Token 扫码成功但换不到令牌：换取请求漏传二维码阶段的设备参数（t/d/wifiMac 等），上游判为非法请求；改为复用会话参数并补充错误原因 |
 | 2026-12-17 | 运行概览按模块拆分接口：新增 /api/system/info、/api/system/docker、/api/auth/summary；概览页各模块独立加载与刷新，不再用页面级聚合请求 |
 | 2026-12-17 | 目录管理操作收敛为「打开/删除/更多（重命名）」，恢复右上角「新建文件夹」；修复 NAS iframe 内 SDK ready 握手失败被当成「无法加载飞牛 SDK」的问题 |
+| 2026-12-17 | 修复 iframe 内文件管理器打开失败（Connection timed out after 1500ms）：SDK ready 失败后主动 reconnect 并重试一次 openFileManager；运行概览 TV 卡片移到小雅服务后 |
