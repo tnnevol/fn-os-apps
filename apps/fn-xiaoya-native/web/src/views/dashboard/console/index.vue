@@ -287,12 +287,11 @@
       </ElCol>
     </ElRow>
 
-    <GlassPanel
-      title="存储状态"
-      description="下载前会检查可用空间。元数据体量较大，空间不足时请先清理。"
-    >
-      <div v-if="capacity && !capacity.unavailable" class="metric">
-        <ElProgress :percentage="Number.parseInt(usedPercent, 10)" :stroke-width="10" />
+    <GlassPanel title="存储状态">
+      <div v-if="capacity && !capacity.unavailable" class="metric console__storage">
+        <div class="console__bar">
+          <div class="console__bar-inner" :style="{ width: usedPercent }" />
+        </div>
         <p class="metric__hint">
           已用 {{ formatBytes(capacity.used ?? 0) }} / 共 {{ formatBytes(capacity.total ?? 0) }}，
           可用 <strong>{{ formatBytes(capacity.free ?? 0) }}</strong>
@@ -390,6 +389,25 @@
       margin-bottom: 16px;
       border-radius: 12px;
     }
+  }
+
+  .console__storage {
+    display: block;
+  }
+
+  .console__bar {
+    width: 100%;
+    height: 10px;
+    overflow: hidden;
+    background: var(--el-fill-color-darker);
+    border-radius: 999px;
+  }
+
+  .console__bar-inner {
+    height: 100%;
+    background: var(--el-color-primary);
+    border-radius: inherit;
+    transition: width 0.3s ease;
   }
 
   .metric {
