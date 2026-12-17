@@ -519,13 +519,29 @@ export function registerRoutes(router) {
     return ok(result)
   })
 
+  /** 取消 TV 扫码：释放临时启动的连接器。 */
+  router.delete('/api/auth/tv-token/qrcode/:id', async ({ user, params }) => {
+    requireAdmin(user)
+    tvConnectorSessions.delete(params.id)
+    // 连接器不是常驻需求：用户没开「启用连接器」就停掉
+    if (readTvTokenSwitch() !== true) {
+      try {
+        await tvConnectorAction('stop')
+      }
+      catch {
+        // 连接器可能已被手工停止
+      }
+    }
+    return ok({ cancelled: true })
+  })
+
   router.get('/api/auth/tv-token/qrcode/:id', async ({ params }) => {
     const result = await pollTvTokenQr(params.id)
     if (result.status === 'success') {
       const sessionInfo = tvConnectorSessions.get(params.id)
       tvConnectorSessions.delete(params.id)
-      if (sessionInfo?.startedConnector === true && readTvTokenSwitch() !== true) {
-        // 连接器只是为了扫码临时启动的：扫完就停，避免无意义常驻
+      // 连接器不是常驻需求：未开启开关时，扫码完成即停
+      if (readTvTokenSwitch() !== true) {
         try {
           await tvConnectorAction('stop')
         }

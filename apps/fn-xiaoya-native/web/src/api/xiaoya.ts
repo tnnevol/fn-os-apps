@@ -509,6 +509,12 @@ export function createTvTokenQr() {
   return request.post<ApiEnvelope<TvTokenQr>>({ url: '/api/auth/tv-token/qrcode' })
 }
 
+export function cancelTvTokenQr(sessionId: string) {
+  return request.del<ApiEnvelope<{ cancelled: boolean }>>({
+    url: `/api/auth/tv-token/qrcode/${sessionId}`
+  })
+}
+
 export function pollTvTokenQr(sessionId: string) {
   return request.get<ApiEnvelope<TvTokenPoll>>({
     url: `/api/auth/tv-token/qrcode/${sessionId}`

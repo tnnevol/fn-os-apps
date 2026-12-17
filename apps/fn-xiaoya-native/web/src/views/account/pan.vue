@@ -20,6 +20,7 @@
   import {
     create115Qr,
     createAlipanQr,
+    cancelTvTokenQr,
     createTvTokenQr,
     fetch115Apps,
     fetchConfig,
@@ -168,6 +169,8 @@
     status: 'waiting',
     loading: false,
     polling: false,
+    /** 二维码过期时间（毫秒时间戳） */
+    expiresAt: 0,
     /** 已经自动写入配置，停止轮询 */
     done: false
   })
@@ -186,6 +189,7 @@
     status: 'waiting',
     loading: false,
     polling: false,
+    expiresAt: 0,
     done: false
   })
 
@@ -198,8 +202,38 @@
     cancelled: '已取消'
   }
 
-  const aliStatusText = computed(() => STATUS_TEXT[ali.status] ?? ali.status)
-  const panStatusText = computed(() => STATUS_TEXT[pan.status] ?? pan.status)
+  /** 每秒刷新一次，用于二维码倒计时。 */
+  const now = ref(Date.now())
+  const countdownTimer = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+  /** 是否已过期（会话状态或本地倒计时）。 */
+  function isExpired(status: { expiresAt: number; done: boolean; qr: unknown }) {
+    if (status.done || status.qr === null || status.qr === '') return false
+    return status.expiresAt > 0 && now.value >= status.expiresAt
+  }
+  function remainText(expiresAt: number): string {
+    const left = Math.max(0, Math.ceil((expiresAt - now.value) / 1000))
+    return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+  }
+  const aliStatusText = computed(() => {
+    if (ali.done) return '扫码成功'
+    if (isExpired(ali) || ali.status === 'expired') return '二维码已过期，请重新生成'
+    if (ali.qr === null) return STATUS_TEXT[ali.status] ?? ali.status
+    return `等待扫码（剩余 ${remainText(ali.expiresAt)}）`
+  })
+  const panStatusText = computed(() => {
+    if (pan.done) return '扫码成功'
+    if (isExpired(pan) || pan.status === 'expired') return '二维码已过期，请重新生成'
+    if (pan.qr === null) return STATUS_TEXT[pan.status] ?? pan.status
+    return `等待扫码（剩余 ${remainText(pan.expiresAt)}）`
+  })
+  const tvStatusText = computed(() => {
+    if (tv.done) return '扫码成功'
+    if (isExpired(tv) || tv.status === 'expired') return '二维码已过期，请重新生成'
+    if (tv.qr === '') return STATUS_TEXT[tv.status] ?? tv.status
+    return `等待扫码（剩余 ${remainText(tv.expiresAt)}）`
+  })
   /** 已授权时按钮显示「重新登录」，否则「扫码登录」 */
   const aliAuthorized = computed(() => config.value.secrets?.refreshToken?.configured === true)
   const panAuthorized = computed(() => config.value.secrets?.cookie115?.configured === true)
@@ -249,10 +283,9 @@
     message: '',
     loading: false,
     polling: false,
+    expiresAt: 0,
     done: false
   })
-
-  const tvStatusText = computed(() => tv.message || STATUS_TEXT[tv.status] || tv.status)
 
   /** 生成 TV Token 二维码。 */
   async function startTv() {
@@ -264,11 +297,35 @@
       const res = await createTvTokenQr()
       tv.qr = res.data.qrContent
       tv.sessionId = res.data.sessionId
+      tv.expiresAt = Date.now() + (res.data.expiresIn ?? 300) * 1000
     } catch (error) {
       tv.message = error instanceof Error ? error.message : String(error)
     } finally {
       tv.loading = false
     }
+  }
+
+  /** 取消 TV 扫码：通知后端释放临时启动的连接器，再回到生成前状态。 */
+  async function cancelTv() {
+    if (tv.sessionId !== '') {
+      try {
+        await cancelTvTokenQr(tv.sessionId)
+      } catch {
+        // 会话已过期等情况不影响本地复位
+      }
+    }
+    tv.qr = ''
+    tv.sessionId = ''
+    tv.status = 'waiting'
+    tv.message = ''
+    tv.expiresAt = 0
+    tv.done = false
+  }
+
+  /** 重新生成 TV 二维码。 */
+  async function regenerateTv() {
+    await cancelTv()
+    await startTv()
   }
 
   /** 轮询扫码结果；成功后服务端已写入 token 并重启容器。 */
@@ -323,6 +380,7 @@
       const res = await createAlipanQr()
       ali.qr = res.data.qrContent
       ali.sessionId = res.data.sessionId
+      ali.expiresAt = Date.now() + 5 * 60 * 1000
       ali.status = 'waiting'
       ali.done = false
     } finally {
@@ -334,7 +392,14 @@
     ali.qr = null
     ali.sessionId = ''
     ali.status = 'waiting'
+    ali.expiresAt = 0
     ali.done = false
+  }
+
+  /** 重新生成二维码（取消当前会话后立刻开新会话）。 */
+  async function regenerateAli() {
+    resetAli()
+    await startAli()
   }
 
   async function pollAli() {
@@ -369,6 +434,7 @@
       const res = await create115Qr(pan.app)
       pan.qr = res.data.qrContent
       pan.sessionId = res.data.sessionId
+      pan.expiresAt = Date.now() + 5 * 60 * 1000
       pan.status = 'waiting'
       pan.done = false
     } finally {
@@ -380,7 +446,14 @@
     pan.qr = null
     pan.sessionId = ''
     pan.status = 'waiting'
+    pan.expiresAt = 0
     pan.done = false
+  }
+
+  /** 重新生成二维码（取消当前会话后立刻开新会话）。 */
+  async function regenerate115() {
+    reset115()
+    await start115()
   }
 
   async function poll115() {
@@ -479,6 +552,7 @@
 
   onUnmounted(() => {
     if (timer !== undefined) clearInterval(timer)
+    clearInterval(countdownTimer)
   })
 </script>
 
@@ -505,13 +579,20 @@
         <ElCol :xs="24" :md="7">
           <div class="pan__scan">
             <template v-if="ali.qr !== null">
-              <QrCanvas :content="ali.qr" :size="160" />
+              <div class="pan__qr-wrap">
+                <QrCanvas :content="ali.qr" :size="160" />
+                <div v-if="ali.done" class="pan__qr-mask">
+                  <div class="pan__qr-success"> ✓<span>扫码成功</span> </div>
+                </div>
+              </div>
               <p class="pan__state">
                 {{ aliStatusText }}
               </p>
               <div class="pan__actions">
-                <ElButton size="small" :loading="ali.polling" @click="pollAli"> 刷新 </ElButton>
-                <ElButton size="small" text @click="resetAli"> 重新生成 </ElButton>
+                <ElButton size="small" text @click="resetAli"> 取消 </ElButton>
+                <ElButton size="small" text type="primary" @click="regenerateAli">
+                  重新生成
+                </ElButton>
               </div>
             </template>
             <template v-else>
@@ -546,8 +627,10 @@
                 {{ tvStatusText }}
               </p>
               <div class="pan__actions">
-                <ElButton size="small" :loading="tv.polling" @click="pollTv"> 刷新 </ElButton>
-                <ElButton size="small" text @click="startTv"> 重新登录 </ElButton>
+                <ElButton size="small" text @click="cancelTv"> 取消 </ElButton>
+                <ElButton size="small" text type="primary" @click="regenerateTv">
+                  重新生成
+                </ElButton>
               </div>
             </template>
             <template v-else>
@@ -656,8 +739,10 @@
                 {{ panStatusText }}
               </p>
               <div class="pan__actions">
-                <ElButton size="small" :loading="pan.polling" @click="poll115"> 刷新 </ElButton>
-                <ElButton size="small" text @click="reset115"> 重新登录 </ElButton>
+                <ElButton size="small" text @click="reset115"> 取消 </ElButton>
+                <ElButton size="small" text type="primary" @click="regenerate115">
+                  重新生成
+                </ElButton>
               </div>
             </template>
             <template v-else>
