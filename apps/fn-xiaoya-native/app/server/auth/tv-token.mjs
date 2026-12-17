@@ -247,18 +247,30 @@ export async function pollTvTokenQr(id) {
     throw serverError('扫码成功但未拿到授权码', '请重新生成二维码后再试')
   }
 
+  /*
+   * 关键：token 请求头必须复用生成二维码时的同一套设备参数。
+   *
+   * 上游用这些参数（按 key 排序后去掉 t）派生 AES 密钥，服务端靠它
+   * 验签并加密返回。之前这里只传了 { code }，t/d/wifiMac 全丢，
+   * 服务端认为请求非法，返回体没有 data，前端只看到「未返回令牌」。
+   */
   const tokenParams = { ...session.params }
-  const tokenRequest = buildRequest({ code: authCode })
+  const exchange = buildTokenExchangeRequest(tokenParams, authCode)
   const tokenResponse = await safeFetch('http://api.extscreen.com/aliyundrive/v3/token', {
     method: 'POST',
-    headers: { ...tokenRequest.headers, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: tokenRequest.body,
+    headers: exchange.headers,
+    body: exchange.body,
   })
   const tokenPayload = await tokenResponse.json().catch(() => null)
   const ciphertext = tokenPayload?.data?.ciphertext
   const iv = tokenPayload?.data?.iv
   if (typeof ciphertext !== 'string' || typeof iv !== 'string') {
-    throw serverError('TV Token 服务未返回令牌', '请重新生成二维码后再试')
+    // 把上游的真实原因带出来，不再让用户只看到一句「未返回令牌」
+    const reason = tokenPayload?.message ?? tokenPayload?.msg ?? JSON.stringify(tokenPayload ?? {}).slice(0, 200)
+    throw serverError(
+      `TV Token 服务未返回令牌（${reason}）`,
+      '请重新生成二维码后再试；若持续失败，可能是上游接口变更',
+    )
   }
 
   const decrypted = decryptToken(ciphertext, iv, tokenParams)
@@ -280,6 +292,27 @@ export async function pollTvTokenQr(id) {
   sessions.delete(id)
 
   return { status: 'success', message: 'TV Token 已写入，正在重启小雅使配置生效' }
+}
+
+/**
+ * 构造换取令牌的请求。
+ *
+ * 设备参数必须原样复用：服务端用它们派生密钥并验签，缺一个就会
+ * 返回没有 data 的错误响应。单独拆出来便于测试与排查。
+ *
+ * @param {Record<string, string>} params 二维码阶段保存的设备参数
+ * @param {string} code 扫码得到的 authCode
+ * @returns {{headers: Record<string, string>, body: URLSearchParams}} 请求头与表单
+ */
+export function buildTokenExchangeRequest(params, code) {
+  return {
+    headers: {
+      ...TV_HEADERS,
+      ...params,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({ code }),
+  }
 }
 
 /** 供测试：清空会话。 */

@@ -980,3 +980,23 @@ test('同步扫描：解析目录行与文件行，跳过压缩包', async () =>
   assert.equal(result.files[0].name, 'movie.nfo')
   assert.equal(result.files[0].remoteSize, 1024)
 })
+
+test('TV Token：换取令牌时保留二维码阶段的设备参数', async () => {
+  const { buildTokenExchangeRequest } = await import('../app/server/auth/tv-token.mjs')
+  const params = {
+    akv: '2.8.1496',
+    apv: '1.3.8',
+    d: 'device-id',
+    m: 'SM-S908E',
+    t: '1797500000000',
+    wifiMac: '123456789012',
+  }
+  const { headers, body } = buildTokenExchangeRequest(params, 'auth-code')
+  assert.equal(headers.t, params.t)
+  assert.equal(headers.d, params.d)
+  assert.equal(headers.wifiMac, params.wifiMac)
+  assert.equal(headers['Content-Type'], 'application/x-www-form-urlencoded')
+  assert.equal(body.get('code'), 'auth-code')
+  // body 只带 code，设备参数走请求头
+  assert.equal([...body.keys()].length, 1)
+})
