@@ -10,49 +10,58 @@
   import { useRouter } from 'vue-router'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
+  import { loadAll } from '@/utils/loadAll'
   import {
     fetchAlistImage,
     fetchAlistStatus,
+    fetchAuthSummary,
     fetchCapacity,
-    fetchConfig,
-    fetchHealth,
+    fetchDockerStatus,
     fetchPackages,
-    fetchPaths,
+    fetchSystemInfo,
     fetchTasks,
     fetchTvConnectorStatus,
     tvConnectorAction,
     type AlistStatus,
     type CapacityInfo,
-    type HealthInfo,
     type MetadataPackage,
     type MetadataTask,
+    type SystemInfo,
     type TvConnectorStatus
   } from '@/api/xiaoya'
 
   defineOptions({ name: 'Console' })
 
   const router = useRouter()
-  const health = ref<HealthInfo | null>(null)
-  const alist = ref<AlistStatus | null>(null)
-  const alistImage = ref('')
-  const packages = ref<MetadataPackage[]>([])
-  const capacity = ref<CapacityInfo | null>(null)
+
+  /*
+   * 每个模块只使用自己的接口与自己的加载状态：
+   * 任一模块失败不会影响其它模块，刷新也只刷新该模块。
+   */
+  const service = ref<AlistStatus | null>(null)
+  const serviceImage = ref('')
+  const serviceLoading = ref(false)
+
+  const authSummary = ref<{ configured: number; total: number } | null>(null)
+
   const tasks = ref<MetadataTask[]>([])
-  const paths = ref<{ configDir: string; mediaRoot: string } | null>(null)
+  const runningTask = ref<MetadataTask | null>(null)
+
   const tvStatus = ref<TvConnectorStatus | null>(null)
   const tvActing = ref(false)
 
-  const alistRunning = ref(false)
-  const runningTask = ref<MetadataTask | null>(null)
-  const configuredCount = ref(0)
-  /** 整页数据都拿不到时的提示；单块失败不覆盖上一次的显示值 */
-  const loadError = ref('')
+  const capacity = ref<CapacityInfo | null>(null)
+  const capacityLoading = ref(false)
+
+  const info = ref<SystemInfo | null>(null)
+  const docker = ref<{ available: boolean; version?: string; reason?: string } | null>(null)
+
+  const packages = ref<MetadataPackage[]>([])
 
   function go(path: string) {
     void router.push(path)
   }
 
-  /** 与服务端返回的容量单位保持一致（字节）。 */
   function formatBytes(bytes: number): string {
     if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
     const units = ['B', 'KB', 'MB', 'GB', 'TB']
@@ -65,7 +74,93 @@
     return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`
   }
 
-  /** 容量条百分比与低空间提示（原元数据页的存储状态模块）。 */
+  /** 小雅服务模块：容器状态 + 镜像版本。 */
+  async function loadService() {
+    serviceLoading.value = true
+    try {
+      const [statusRes, imageRes] = await loadAll([fetchAlistStatus(), fetchAlistImage()])
+      if (statusRes.data) service.value = statusRes.data.data
+      if (imageRes.data) serviceImage.value = imageRes.data.data.image
+    } finally {
+      serviceLoading.value = false
+    }
+  }
+
+  /** 账号授权模块：只拿已配置数量。 */
+  async function loadAuth() {
+    try {
+      const res = await fetchAuthSummary()
+      authSummary.value = res.data
+    } catch {
+      authSummary.value = null
+    }
+  }
+
+  /** 元数据任务模块。 */
+  async function loadTasks() {
+    try {
+      const res = await fetchTasks()
+      tasks.value = res.data.tasks
+      runningTask.value =
+        res.data.tasks.find((task) => task.status === 'running' || task.status === 'pending') ??
+        null
+    } catch {
+      tasks.value = []
+      runningTask.value = null
+    }
+  }
+
+  /** TV 连接器模块。 */
+  async function loadTv() {
+    try {
+      const res = await fetchTvConnectorStatus()
+      tvStatus.value = res.data
+    } catch {
+      tvStatus.value = null
+    }
+  }
+
+  async function actTv(action: 'start' | 'stop') {
+    tvActing.value = true
+    try {
+      await tvConnectorAction(action)
+      ElMessage.success(action === 'start' ? 'TV 连接器已启动' : 'TV 连接器已停止')
+      await loadTv()
+    } finally {
+      tvActing.value = false
+    }
+  }
+
+  /** 存储状态模块。 */
+  async function loadCapacity() {
+    capacityLoading.value = true
+    try {
+      const res = await fetchCapacity()
+      capacity.value = res.data
+    } catch {
+      capacity.value = null
+    } finally {
+      capacityLoading.value = false
+    }
+  }
+
+  /** 运行信息模块：版本/用户/目录 + Docker 各自独立接口。 */
+  async function loadInfo() {
+    const [infoRes, dockerRes] = await loadAll([fetchSystemInfo(), fetchDockerStatus()])
+    if (infoRes.data) info.value = infoRes.data.data
+    if (dockerRes.data) docker.value = dockerRes.data.data
+  }
+
+  /** 元数据包模块。 */
+  async function loadPackages() {
+    try {
+      const res = await fetchPackages()
+      packages.value = res.data.packages
+    } catch {
+      packages.value = []
+    }
+  }
+
   const usedPercent = computed(() => {
     if (!capacity.value?.total) return '0%'
     return `${Math.round(((capacity.value.used ?? 0) / capacity.value.total) * 100)}%`
@@ -81,81 +176,17 @@
     return `当前可用 ${formatBytes(free)}，建议至少保留 ${formatBytes(need)}`
   })
 
-  /** TV 连接器启停：独立于小雅主服务。 */
-  async function actTv(action: 'start' | 'stop') {
-    tvActing.value = true
-    try {
-      await tvConnectorAction(action)
-      ElMessage.success(action === 'start' ? 'TV 连接器已启动' : 'TV 连接器已停止')
-      await refreshAll()
-    } finally {
-      tvActing.value = false
-    }
-  }
-
-  async function refreshAll() {
-    // 用 allSettled 而不是 all：这些请求彼此独立，任一接口失败都不应该让整页白屏。
-    // 之前用 Promise.all 时，只要 Docker 未就绪或某个接口 500，
-    // 就会抛出未捕获的 HttpError，概览页直接停在半渲染状态。
-    const settled = await Promise.allSettled([
-      fetchHealth(),
-      fetchAlistStatus(),
-      fetchPackages(),
-      fetchCapacity(),
-      fetchTasks(),
-      fetchAlistImage(),
-      fetchConfig(),
-      fetchPaths(),
-      fetchTvConnectorStatus()
-    ])
-    const value = <T,>(index: number): T | undefined => {
-      const item = settled[index]
-      return item.status === 'fulfilled' ? (item.value as unknown as T) : undefined
-    }
-
-    const healthRes = value<{ data: HealthInfo }>(0)
-    const statusRes = value<{ data: AlistStatus }>(1)
-    const packageRes = value<{ data: { packages: MetadataPackage[] } }>(2)
-    const capacityRes = value<{ data: CapacityInfo }>(3)
-    const taskRes = value<{ data: { tasks: MetadataTask[] } }>(4)
-    const imageRes = value<{ data: { image: string } }>(5)
-    const configRes = value<{ data: { secrets: Record<string, { configured: boolean }> } }>(6)
-    const pathsRes = value<{ data: { configDir: string; mediaRoot: string } }>(7)
-    const tvRes = value<{ data: TvConnectorStatus }>(8)
-
-    // 每个区块只在拿到数据时更新，失败的区块保留上一次的显示值
-    if (healthRes) health.value = healthRes.data
-    if (statusRes) {
-      alist.value = statusRes.data
-      alistRunning.value = statusRes.data.running
-    }
-    if (packageRes) packages.value = packageRes.data.packages
-    if (capacityRes) capacity.value = capacityRes.data
-    if (imageRes) alistImage.value = imageRes.data.image
-    if (taskRes) {
-      tasks.value = taskRes.data.tasks
-      runningTask.value =
-        taskRes.data.tasks.find((t) => t.status === 'running' || t.status === 'pending') ?? null
-    }
-    if (pathsRes) paths.value = pathsRes.data
-    if (tvRes) tvStatus.value = tvRes.data
-    if (configRes) {
-      configuredCount.value = Object.values(configRes.data.secrets).filter(
-        (s) => s.configured
-      ).length
-    }
-
-    // 只提示一次整体失败，而不是每张卡片各报一次错
-    const failed = settled.filter((s) => s.status === 'rejected').length
-    if (failed > 0 && failed === settled.length) {
-      loadError.value = '无法加载面板数据，请检查应用是否正常运行'
-    } else {
-      loadError.value = ''
-    }
-  }
+  const authConfigured = computed(() => authSummary.value?.configured ?? 0)
 
   onMounted(() => {
-    void refreshAll()
+    // 各模块独立发起，不聚合成一个页面级请求
+    void loadService()
+    void loadAuth()
+    void loadTasks()
+    void loadTv()
+    void loadCapacity()
+    void loadInfo()
+    void loadPackages()
   })
 </script>
 
@@ -163,17 +194,17 @@
   <div class="console">
     <!-- 运行环境提示：Docker 不可用时后续所有操作都会失败，必须先说清楚 -->
     <ElAlert
-      v-if="health && !health.docker.available"
+      v-if="docker && !docker.available"
       type="error"
       show-icon
       :closable="false"
       title="Docker 服务不可用"
-      :description="`${health.docker.reason || '未知原因'}。小雅容器需要 Docker，请先在飞牛中启动 Docker 服务。`"
+      :description="`${docker.reason || '未知原因'}。小雅容器需要 Docker，请先在飞牛中启动 Docker 服务。`"
       class="console__alert"
     />
 
     <ElAlert
-      v-if="health && !health.configured"
+      v-if="authSummary && authSummary.configured === 0"
       type="warning"
       show-icon
       :closable="false"
@@ -186,19 +217,19 @@
       <ElCol :xs="24" :sm="12" :lg="6">
         <GlassPanel title="小雅服务">
           <div class="metric">
-            <span class="metric__value">{{ alistRunning ? '运行中' : '已停止' }}</span>
-            <ElTag :type="alistRunning ? 'success' : 'info'" effect="light" size="small">
-              {{ alist?.statusText || '未创建' }}
+            <span class="metric__value">{{ service?.running ? '运行中' : '已停止' }}</span>
+            <ElTag :type="service?.running ? 'success' : 'info'" effect="light" size="small">
+              {{ service?.statusText || '未创建' }}
             </ElTag>
           </div>
-          <p class="metric__hint"> 镜像 {{ alist?.image || alistImage || '—' }} </p>
+          <p class="metric__hint"> 镜像 {{ service?.image || serviceImage || '—' }} </p>
           <!--
             概览页只做「看得见 + 跳得过去」：启停、更新这类操作会改变
             容器状态，需要看到日志和即时反馈，放在这里容易误点，
             也无法展示启动失败的原因。统一到「小雅服务」页操作。
           -->
-          <ElButton size="small" @click="go('/service/alist')">
-            {{ alistRunning ? '查看服务' : '去启动' }}
+          <ElButton size="small" :loading="serviceLoading" @click="go('/service/alist')">
+            {{ service?.running ? '查看服务' : '去启动' }}
           </ElButton>
         </GlassPanel>
       </ElCol>
@@ -206,9 +237,9 @@
       <ElCol :xs="24" :sm="12" :lg="6">
         <GlassPanel title="账号授权">
           <div class="metric">
-            <span class="metric__value">{{ health?.configured ? '已配置' : '未配置' }}</span>
-            <ElTag :type="health?.configured ? 'success' : 'warning'" effect="light" size="small">
-              {{ configuredCount }} 项
+            <span class="metric__value">{{ authConfigured > 0 ? '已配置' : '未配置' }}</span>
+            <ElTag :type="authConfigured > 0 ? 'success' : 'warning'" effect="light" size="small">
+              {{ authConfigured }} 项
             </ElTag>
           </div>
           <p class="metric__hint"> 阿里云盘令牌与网盘 Cookie </p>
@@ -281,28 +312,24 @@
     <GlassPanel title="运行信息" description="用于排查问题，这些目录由应用管理">
       <ElDescriptions :column="1" size="small" border>
         <ElDescriptionsItem label="应用版本">
-          {{ health?.version ?? '—' }}
+          {{ info?.version ?? '—' }}
         </ElDescriptionsItem>
         <ElDescriptionsItem label="运行模式">
-          {{ health?.mode === 'development' ? '开发（直连端口）' : '生产（飞牛网关）' }}
+          {{ info?.mode === 'development' ? '开发（直连端口）' : '生产（飞牛网关）' }}
         </ElDescriptionsItem>
         <ElDescriptionsItem label="当前用户">
-          {{ health?.user.username || health?.user.uid || '—' }}
+          {{ info?.user.username || info?.user.uid || '—' }}
         </ElDescriptionsItem>
         <ElDescriptionsItem label="Docker">
-          <ElTag :type="health?.docker.available ? 'success' : 'danger'" size="small">
-            {{
-              health?.docker.available
-                ? `可用（${health.docker.version}）`
-                : health?.docker.reason || '不可用'
-            }}
+          <ElTag :type="docker?.available ? 'success' : 'danger'" size="small">
+            {{ docker?.available ? `可用（${docker.version}）` : docker?.reason || '不可用' }}
           </ElTag>
         </ElDescriptionsItem>
         <ElDescriptionsItem label="配置目录">
-          {{ paths?.configDir ?? '—' }}
+          {{ info?.paths.configDir ?? '—' }}
         </ElDescriptionsItem>
         <ElDescriptionsItem label="媒体目录">
-          {{ paths?.mediaRoot ?? '—' }}
+          {{ info?.paths.mediaRoot ?? '—' }}
         </ElDescriptionsItem>
       </ElDescriptions>
     </GlassPanel>

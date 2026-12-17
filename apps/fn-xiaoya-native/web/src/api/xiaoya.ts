@@ -115,6 +115,33 @@ export function fetchHealth() {
   return request.get<ApiEnvelope<HealthInfo>>({ url: '/api/system/health' })
 }
 
+/** 运行概览的「运行信息」模块专用。 */
+export interface SystemInfo {
+  version: string
+  mode: 'development' | 'production'
+  user: { uid: string | number; username: string; isAdmin: boolean }
+  paths: { configDir: string; mediaRoot: string }
+}
+
+/** 运行概览的「运行信息」模块：只拿版本、用户与目录。 */
+export function fetchSystemInfo() {
+  return request.get<ApiEnvelope<SystemInfo>>({ url: '/api/system/info' })
+}
+
+/** 运行概览的 Docker 状态（独立接口，不再混在 health 里）。 */
+export function fetchDockerStatus() {
+  return request.get<ApiEnvelope<{ available: boolean; version?: string; reason?: string }>>({
+    url: '/api/system/docker'
+  })
+}
+
+/** 运行概览的账号授权汇总（只返回数量，不下发凭据）。 */
+export function fetchAuthSummary() {
+  return request.get<ApiEnvelope<{ configured: number; total: number }>>({
+    url: '/api/auth/summary'
+  })
+}
+
 export function fetchContext() {
   return request.get<ApiEnvelope<SystemContext>>({ url: '/api/system/context' })
 }

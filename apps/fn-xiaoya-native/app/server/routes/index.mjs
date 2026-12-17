@@ -124,6 +124,25 @@ export function registerRoutes(router) {
     })
   })
 
+  /** 运行信息：版本、模式、当前用户与关键目录（运行概览专用）。 */
+  router.get('/api/system/info', async ({ user }) => ok({
+    version: VERSION,
+    mode: isDev ? 'development' : 'production',
+    user,
+    paths: { configDir, mediaRoot },
+  }))
+
+  /** Docker 状态单独提供，避免运行信息接口顺带依赖 Docker。 */
+  router.get('/api/system/docker', async () => ok(await probeDocker()))
+
+  /** 账号授权汇总：只返回已配置项数量，不下发具体值。 */
+  router.get('/api/auth/summary', async () => {
+    const secrets = readConfig().secrets ?? {}
+    const total = Object.keys(secrets).length
+    const configured = Object.values(secrets).filter(item => item?.configured === true).length
+    return ok({ configured, total })
+  })
+
   router.get('/api/system/context', async ({ user }) => {
     return ok({ user, mode: isDev ? 'development' : 'production', version: VERSION })
   })
