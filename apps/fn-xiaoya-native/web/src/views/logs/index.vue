@@ -54,23 +54,93 @@
     pageHeight.value = `${Math.max(320, window.innerHeight - top - 24)}px`
   }
 
+  /** 英文月份缩写 → 0-based 月份。 */
+  const MONTHS: Record<string, number> = {
+    jan: 0,
+    feb: 1,
+    mar: 2,
+    apr: 3,
+    may: 4,
+    jun: 5,
+    jul: 6,
+    aug: 7,
+    sep: 8,
+    oct: 9,
+    nov: 10,
+    dec: 11
+  }
+
   /**
-   * 合并展示：应用日志 + 小雅服务 + TV 连接器。
+   * 从一行日志里解析时间戳。
    *
-   * 用户排查问题时不关心日志来自哪个容器，但需要知道来源；每行加
-   * `[来源]` 前缀，容器日志不再单独占一个菜单。
+   * 三个来源格式不同：
+   * - 应用：2026-12-17 15:24:20 -
+   * - 小雅：INFO[2026-12-17 15:24:20] / 12-17-2026 15:24:21
+   * - 连接器：17/Dec/2026 15:22:52 或 [2026-12-17 15:22:52,334]
+   *
+   * @param {string} line 原始行
+   * @returns {number} 毫秒时间戳；解析失败为 0
+   */
+  function lineTimestamp(line: string): number {
+    const iso = /(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(line)
+    if (iso !== null) {
+      const [, y, mo, d, h, mi, sec] = iso
+      return new Date(
+        Number(y),
+        Number(mo) - 1,
+        Number(d),
+        Number(h),
+        Number(mi),
+        Number(sec)
+      ).getTime()
+    }
+    const us = /(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2}):(\d{2})/.exec(line)
+    if (us !== null) {
+      const [, mo, d, y, h, mi, sec] = us
+      return new Date(
+        Number(y),
+        Number(mo) - 1,
+        Number(d),
+        Number(h),
+        Number(mi),
+        Number(sec)
+      ).getTime()
+    }
+    const mon = /(\d{1,2})[/-]([A-Za-z]{3})[/-](\d{4})[ :T](\d{2}):(\d{2}):(\d{2})/.exec(line)
+    if (mon !== null) {
+      const [, d, name, y, h, mi, sec] = mon
+      const month = MONTHS[name.toLowerCase()]
+      if (month !== undefined) {
+        return new Date(Number(y), month, Number(d), Number(h), Number(mi), Number(sec)).getTime()
+      }
+    }
+    return 0
+  }
+
+  /**
+   * 合并展示：按时间排序成一条流。
+   *
+   * 之前按来源分段拼接，新到达的容器日志会出现在自己那一段的开头，
+   * 看起来像「插入到置顶模块」。现在把三个来源按时间归并，新日志
+   * 始终落在底部；没有时间戳的续行跟随上一行的时间。
    */
   const displayLogs = computed(() => {
-    const sections: string[] = []
+    const entries: Array<{ ts: number; order: number; label: string; text: string }> = []
+    let order = 0
     const add = (label: string, text: string) => {
-      const body = text.split('\n').filter((line) => line.trim() !== '')
-      if (body.length === 0) return
-      sections.push(`===== ${label} =====`, ...body.map((line) => `[${label}] ${line}`))
+      let lastTs = 0
+      for (const line of text.split('\n')) {
+        if (line.trim() === '') continue
+        const parsed = lineTimestamp(line)
+        if (parsed > 0) lastTs = parsed
+        entries.push({ ts: lastTs, order: order++, label, text: line })
+      }
     }
     add('应用', logs.value)
     add('小雅服务', containerLogs.value)
     add('TV连接器', tvLogs.value)
-    return sections.join('\n')
+    entries.sort((a, b) => a.ts - b.ts || a.order - b.order)
+    return entries.map((item) => `[${item.label}] ${item.text}`).join('\n')
   })
 
   const lineCount = computed(() =>
