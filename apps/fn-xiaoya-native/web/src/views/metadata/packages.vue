@@ -273,7 +273,7 @@
                   :loading="submitting === `${row.name}:download_extract`"
                   @click="submit(asPackage(row), 'download_extract')"
                 >
-                  {{ row.downloaded ? '重新下载并解压' : '下载并解压' }}
+                  {{ row.downloaded ? '重新下载解压' : '下载解压' }}
                 </ElButton>
                 <ElButton
                   size="small"
@@ -311,7 +311,7 @@
           </ElTable>
 
           <p class="packages__hint packages__hint--note">
-            「删除包」只删除下载的压缩包，已解压的媒体目录不受影响。
+            「删除」只删除下载的压缩包，已解压的媒体目录不受影响。
           </p>
         </GlassPanel>
 
