@@ -154,16 +154,9 @@
         </ElFormItem>
         <ElFormItem label="阿里转存 115">
           <ElSwitch v-model="switches.ali2115" @change="saveSwitch('ali2115')" />
-          <span class="access__hint">
-            需先在「网盘授权」配好 115 Cookie；开启后会写入 ali2115.txt 并重启小雅服务。
-          </span>
         </ElFormItem>
         <ElFormItem label="TV Token 连接器">
           <ElSwitch v-model="switches.tvTokenConnector" @change="saveSwitch('tvTokenConnector')" />
-          <span class="access__hint">
-            仅在拿到阿里云盘 TV 端 Token 时开启；标准 Open Token 会被连接器拒绝，
-            开启后换取地址自动切到内网服务名。
-          </span>
         </ElFormItem>
       </ElForm>
     </GlassPanel>
@@ -184,13 +177,6 @@
 
     &__pwd-input {
       max-width: 360px;
-    }
-
-    &__hint {
-      margin: 0;
-      font-size: 12px;
-      line-height: 1.5;
-      color: var(--el-text-color-secondary);
     }
 
     &__masked {
