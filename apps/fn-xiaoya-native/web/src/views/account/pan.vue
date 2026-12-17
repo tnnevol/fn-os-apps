@@ -24,7 +24,6 @@
     createTvTokenQr,
     fetch115Apps,
     fetchConfig,
-    fetchOpenTokenMode,
     fetchCredentialHealth,
     poll115Qr,
     pollAlipanQr,
@@ -38,8 +37,6 @@
   defineOptions({ name: 'AccountPan' })
 
   const config = ref<ConfigState>({ values: {}, secrets: {}, switches: {} })
-  /** Open Token 来源：tv 表示已用 TV 扫码（115 转存可用） */
-  const openTokenMode = ref<'tv' | 'bridge'>('bridge')
 
   /* ── 可编辑字段（表格预览 / 双击编辑） ─────────────── */
 
@@ -523,12 +520,6 @@
 
   onMounted(async () => {
     await loadConfig()
-    try {
-      const mode = await fetchOpenTokenMode()
-      openTokenMode.value = mode.data.mode
-    } catch {
-      openTokenMode.value = 'bridge'
-    }
     // 拉取可选登录端；失败就用内置默认值，不阻断页面
     try {
       const apps = await fetch115Apps()
@@ -644,9 +635,6 @@
                 {{ tvAuthorized ? '重新登录' : '扫码登录' }}
               </ElButton>
             </template>
-            <ElTag v-if="openTokenMode === 'tv'" size="small" type="success" class="pan__tv-mode">
-              当前为 TV Token
-            </ElTag>
           </div>
         </ElCol>
 
@@ -1008,10 +996,6 @@
         font-size: 13px;
         font-weight: 500;
       }
-    }
-
-    &__tv-mode {
-      margin-left: 8px;
     }
 
     &__hint {
