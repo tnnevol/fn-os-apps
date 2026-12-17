@@ -271,6 +271,7 @@
                   type="primary"
                   :disabled="busy"
                   :loading="submitting === `${row.name}:download_extract`"
+                  :title="row.downloaded ? '重新下载并解压' : '下载并解压'"
                   @click="submit(asPackage(row), 'download_extract')"
                 >
                   {{ row.downloaded ? '重新下载解压' : '下载解压' }}
@@ -280,9 +281,10 @@
                   type="danger"
                   plain
                   :disabled="busy || (!row.downloaded && !row.incomplete)"
+                  title="删除压缩包"
                   @click="remove(asPackage(row))"
                 >
-                  删除包
+                  删除
                 </ElButton>
                 <ElDropdown
                   trigger="click"

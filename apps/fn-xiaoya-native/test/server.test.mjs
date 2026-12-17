@@ -936,6 +936,10 @@ test('元数据包状态：已解压按包判断，不被共享目录影响', as
   const { packagesStatus } = await import('../app/server/tasks/engine.mjs')
   const marker = join(paths.stateDir, 'metadata-extracted.json')
   writeFileSync(marker, JSON.stringify({ 'all.mp4': { at: Date.now() } }))
+  // 「已解压」要求压缩包仍在；没有包时应回落到未下载
+  const archive = join(paths.mediaRoot, 'temp', 'all.mp4')
+  mkdirSync(join(paths.mediaRoot, 'temp'), { recursive: true })
+  writeFileSync(archive, 'x')
 
   const list = packagesStatus()
   const byName = Object.fromEntries(list.map(item => [item.name, item]))
@@ -943,6 +947,7 @@ test('元数据包状态：已解压按包判断，不被共享目录影响', as
   assert.equal(byName['json.mp4'].extracted, false, '未解压的包不能显示已解压')
 
   rmSync(marker, { force: true })
+  rmSync(archive, { force: true })
 })
 
 test('TV Token 模式：ensureTvTokenEndpoint 不覆盖扫码写入的地址', async () => {

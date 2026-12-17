@@ -177,3 +177,4 @@ lastVerified: 2026-12-15
 | 2026-12-17 | 运行概览按模块拆分接口：新增 /api/system/info、/api/system/docker、/api/auth/summary；概览页各模块独立加载与刷新，不再用页面级聚合请求 |
 | 2026-12-17 | 目录管理操作收敛为「打开/删除/更多（重命名）」，恢复右上角「新建文件夹」；修复 NAS iframe 内 SDK ready 握手失败被当成「无法加载飞牛 SDK」的问题 |
 | 2026-12-17 | 修复 iframe 内文件管理器打开失败（Connection timed out after 1500ms）：SDK ready 失败后主动 reconnect 并重试一次 openFileManager；运行概览 TV 卡片移到小雅服务后 |
+| 2026-12-17 | 元数据包状态修正：已解压要求压缩包仍在且标记存在，删除 temp 包后回落未下载；删除 xiaoya 内目录时清空解压标记；有标记文件后不再用历史任务回填；远端大小拒绝 256B 登录页误报；按钮文案精简为下载解压/重新下载解压/删除 |

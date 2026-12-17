@@ -334,12 +334,15 @@ function entries(path) {
  * 此时解压只会得到半成品，必须让用户先决定续传还是删除。
  */
 export function packagesStatus() {
-  const marked = readExtractedStore()
-  const history = extractedFromHistory()
-  const extractedNames = new Set([
-    ...Object.keys(marked),
-    ...history,
-  ])
+  /*
+   * 有标记文件时只信标记：历史任务回填只用于「升级前没有标记文件」的
+   * 一次迁移。否则用户删掉目录/重下压缩包后，旧任务记录会一直把状态
+   * 标成已解压。
+   */
+  const markerExists = existsSync(extractedStoreFile())
+  const extractedNames = markerExists
+    ? new Set(Object.keys(readExtractedStore()))
+    : extractedFromHistory()
   return PACKAGES.map((pkg) => {
     const archive = archivePathFor(pkg.name)
     const size = sizeOf(archive)
@@ -352,7 +355,12 @@ export function packagesStatus() {
      * 结果解压过任意一个包后，7 个包全部显示已解压（真机就是这么错的）。
      * 现在读按包记录的解压标记，再用历史成功任务回填。
      */
-    const extracted = extractedNames.has(pkg.name)
+    /*
+     * 已解压必须同时满足：压缩包还在 + 有解压记录。
+     * 用户删掉 temp 里的包后，状态应回到「未下载」，不能被历史标记
+     * 继续标成已解压。
+     */
+    const extracted = size > 0 && extractedNames.has(pkg.name)
     return {
       name: pkg.name,
       label: pkg.label,
@@ -491,7 +499,23 @@ async function remoteMetaViaHead(name) {
 
     const range = response.headers.get('content-range') ?? ''
     const total = /\/(\d+)$/.exec(range)
-    const length = Number(total?.[1] ?? response.headers.get('content-length') ?? 0)
+    /*
+     * 只有 206 的 content-range 才是可靠的文件总大小。
+     *
+     * 未签名/被强制登录时小雅会返回 200 + 约 256 B 的登录页 HTML，
+     * 之前把它的 content-length 当成元数据大小，表格里所有包都显示
+     * 256 B。200 只在 Content-Type 明确不是 HTML 且体积像样时采信。
+     */
+    let length = 0
+    if (total !== null) {
+      length = Number(total[1])
+    }
+    else if (response.status === 200) {
+      const type = (response.headers.get('content-type') ?? '').toLowerCase()
+      const size = Number(response.headers.get('content-length') ?? 0)
+      if (type.includes('text/html') || !Number.isFinite(size) || size < 1024 * 1024) return null
+      length = size
+    }
     const modified = response.headers.get('last-modified')
     if (!Number.isFinite(length) || length <= 0) return null
 
@@ -861,6 +885,8 @@ async function downloadStage(task, pkg) {
   }
 
   renameSync(partial, archive)
+  // 新压缩包意味着旧的解压记录失效，等本次解压成功后再写入
+  clearExtractedMarker(task.package)
   log(task, `下载完成：${received} 字节`)
 
   // 只有从头下载时增量哈希才是完整的；续传要重新读文件
@@ -883,7 +909,9 @@ async function downloadStage(task, pkg) {
 }
 
 /** 解压完成标记：按包记录，避免「共享目录非空 = 所有包都解压过」的误判。 */
-const extractedStoreFile = () => join(stateDir, 'metadata-extracted.json')
+function extractedStoreFile() {
+  return join(stateDir, 'metadata-extracted.json')
+}
 
 /**
  * 读取已解压包的标记。
@@ -932,6 +960,39 @@ function extractedFromHistory() {
     result.add(task.package)
   }
   return result
+}
+
+/**
+ * 清除全部解压标记。
+ *
+ * 用户删除已解压目录时调用：无法从目录反推它属于哪个元数据包，
+ * 只能保守地让所有包回到「已下载、待解压」，避免状态继续骗人。
+ */
+export function invalidateExtractedMarkers() {
+  try {
+    rmSync(extractedStoreFile(), { force: true })
+  }
+  catch {
+    // 标记文件本来不存在时不影响删除结果
+  }
+}
+
+/**
+ * 删除某个包的解压标记。
+ *
+ * @param {string} name 包文件名
+ */
+function clearExtractedMarker(name) {
+  try {
+    const store = readExtractedStore()
+    if (store[name] === undefined) return
+    delete store[name]
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(extractedStoreFile(), JSON.stringify(store, null, 2), { mode: 0o600 })
+  }
+  catch {
+    // 清理失败不影响下载
+  }
 }
 
 /** 本地哈希记录文件：跨任务比对，能发现文件被改写或损坏。 */

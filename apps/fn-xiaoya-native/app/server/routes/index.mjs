@@ -25,7 +25,7 @@ import {
   readAlistImage,
   writeAlistImage,
 } from '../docker/manager.mjs'
-import { cancelTask, cleanupArchive, createTask, getTask, listTasks, packagesStatus, packagesStatusWithMeta } from '../tasks/engine.mjs'
+import { cancelTask, cleanupArchive, createTask, getTask, invalidateExtractedMarkers, listTasks, packagesStatus, packagesStatusWithMeta } from '../tasks/engine.mjs'
 import { create115Qr, createAlipanQr, DEFAULT_QRCODE_APP, poll115Qr, pollAlipanQr, QRCODE_APPS } from '../auth/pan.mjs'
 import { createTvTokenQr, pollTvTokenQr, readOpenTokenMode, TV_TOKEN_ENDPOINT, writeOpenTokenMode } from '../auth/tv-token.mjs'
 import { createFolder as createAliyunFolder, listFolders, resetTokenCache } from '../auth/aliyun-fs.mjs'
@@ -689,7 +689,13 @@ export function registerRoutes(router) {
     requireAdmin(user)
     const path = String(body?.path ?? query.path ?? '')
     if (path === '') throw badRequest('缺少要删除的路径', '请刷新后重试')
-    return ok(await deleteEntry(path, user.uid))
+    const result = await deleteEntry(path, user.uid)
+    // 删掉解压目录后，解压标记不再可信；清掉标记让状态回到「已下载」
+    const extractedRoot = mediaSubdir('xiaoya')
+    if (extractedRoot !== null && path.startsWith(extractedRoot)) {
+      invalidateExtractedMarkers()
+    }
+    return ok(result)
   })
 
   /* ── 115 清理（原生实现，不依赖伴随容器） ──────────── */
