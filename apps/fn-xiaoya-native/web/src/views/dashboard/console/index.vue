@@ -235,6 +235,28 @@
       </ElCol>
 
       <ElCol :xs="24" :sm="12" :lg="6">
+        <GlassPanel title="TV 连接器">
+          <div class="metric">
+            <span class="metric__value">{{ tvStatus?.running ? '运行中' : '未启动' }}</span>
+            <ElTag :type="tvStatus?.running ? 'success' : 'info'" effect="light" size="small">
+              {{ tvStatus?.statusText || '未创建' }}
+            </ElTag>
+          </div>
+          <p class="metric__hint"> 115 转存扫码时会自动启动；不扫码可保持关闭。 </p>
+          <ElButton
+            v-if="!tvStatus?.running"
+            size="small"
+            type="primary"
+            :loading="tvActing"
+            @click="actTv('start')"
+          >
+            启动
+          </ElButton>
+          <ElButton v-else size="small" :loading="tvActing" @click="actTv('stop')"> 停止 </ElButton>
+        </GlassPanel>
+      </ElCol>
+
+      <ElCol :xs="24" :sm="12" :lg="6">
         <GlassPanel title="账号授权">
           <div class="metric">
             <span class="metric__value">{{ authConfigured > 0 ? '已配置' : '未配置' }}</span>
@@ -261,28 +283,6 @@
             {{ runningTask ? runningTask.message : '当前没有运行中的任务' }}
           </p>
           <ElButton size="small" @click="go('/metadata/packages')"> 查看任务 </ElButton>
-        </GlassPanel>
-      </ElCol>
-
-      <ElCol :xs="24" :sm="12" :lg="6">
-        <GlassPanel title="TV 连接器">
-          <div class="metric">
-            <span class="metric__value">{{ tvStatus?.running ? '运行中' : '未启动' }}</span>
-            <ElTag :type="tvStatus?.running ? 'success' : 'info'" effect="light" size="small">
-              {{ tvStatus?.statusText || '未创建' }}
-            </ElTag>
-          </div>
-          <p class="metric__hint"> 115 转存扫码时会自动启动；不扫码可保持关闭。 </p>
-          <ElButton
-            v-if="!tvStatus?.running"
-            size="small"
-            type="primary"
-            :loading="tvActing"
-            @click="actTv('start')"
-          >
-            启动
-          </ElButton>
-          <ElButton v-else size="small" :loading="tvActing" @click="actTv('stop')"> 停止 </ElButton>
         </GlassPanel>
       </ElCol>
     </ElRow>
