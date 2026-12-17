@@ -16,6 +16,9 @@ import {
   ALIST_ACTIONS,
   alistAction,
   alistLogs,
+  readTvTokenSwitch,
+  tvConnectorAction,
+  tvConnectorStatus,
   alistStatus,
   applyTvTokenConnector,
   probeDocker,
@@ -52,7 +55,7 @@ import { listMirrors, pickFastestMirror, resetMirrorCache } from '../sync/mirror
 import { fetchTree } from '../sync/tree.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
 import { appendAppLog, readAppLog } from '../logs/app-log.mjs'
-import { appLogSse, containerLogSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
+import { appLogSse, containerLogSse, syncSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { startSync, syncSnapshot } from '../sync/task.mjs'
 import {
@@ -67,6 +70,9 @@ import {
 } from '../trim/media-dir.mjs'
 
 const statfsAsync = promisify(statfs)
+
+/** TV 扫码会话是否由本次请求临时启动了连接器（key: sessionId）。 */
+const tvConnectorSessions = new Map()
 
 /** 应用版本，取自环境变量或回退值。 */
 /**
@@ -429,6 +435,9 @@ export function registerRoutes(router) {
     return containerLogSse(ctx, service)
   })
 
+  /** 元数据同步状态：扫描/下载/完成都实时推送。 */
+  router.get('/api/events/sync', async ctx => syncSse(ctx))
+
   /** 任务列表：任何任务进度/阶段变化都会推送新快照。 */
   router.get('/api/events/tasks', async ctx => tasksSse(ctx))
 
@@ -484,14 +493,46 @@ export function registerRoutes(router) {
    * 普通 Open Token 从公共桥换不到 115 转存所需的写权限，扫 TV 端能拿到；
    * token 直接写入 myopentoken.txt，refresh token 不回传前端。
    */
+  /** TV 连接器状态与操作（独立于小雅主服务）。 */
+  router.get('/api/tv/status', async () => ok(await tvConnectorStatus()))
+
+  router.post('/api/tv/action', async ({ user, body }) => {
+    requireAdmin(user)
+    return ok(await tvConnectorAction(String(body?.action ?? '')))
+  })
+
   router.post('/api/auth/tv-token/qrcode', async ({ user }) => {
     requireAdmin(user)
-    return ok(await createTvTokenQr())
+    /*
+     * TV Token 扫码依赖连接器服务：先确认在跑，没跑就拉起来。
+     * 记录「这次是我们启动的」，扫码成功后若连接器开关本来就是关的，
+     * 就把它停掉，不留下一个没人用的常驻容器。
+     */
+    const status = await tvConnectorStatus()
+    let startedConnector = false
+    if (!status.running) {
+      await tvConnectorAction('start')
+      startedConnector = true
+    }
+    const result = await createTvTokenQr()
+    tvConnectorSessions.set(result.sessionId, { startedConnector })
+    return ok(result)
   })
 
   router.get('/api/auth/tv-token/qrcode/:id', async ({ params }) => {
     const result = await pollTvTokenQr(params.id)
     if (result.status === 'success') {
+      const sessionInfo = tvConnectorSessions.get(params.id)
+      tvConnectorSessions.delete(params.id)
+      if (sessionInfo?.startedConnector === true && readTvTokenSwitch() !== true) {
+        // 连接器只是为了扫码临时启动的：扫完就停，避免无意义常驻
+        try {
+          await tvConnectorAction('stop')
+        }
+        catch {
+          // 停止失败不影响 token 已写入
+        }
+      }
       // 重启放后台：小雅启动要几十秒，不能让二维码轮询一直挂着
       void (async () => {
         try {

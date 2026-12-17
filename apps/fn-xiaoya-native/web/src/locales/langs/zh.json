@@ -160,7 +160,7 @@
       "alist": "小雅服务"
     },
     "settings": {
-      "title": "设置",
+      "title": "高级配置",
       "general": "常规设置",
       "sync": "元数据同步"
     }

@@ -213,7 +213,14 @@
 
       <ElEmpty v-if="tasks.length === 0" description="还没有任务记录" />
 
-      <ElTable v-else :data="tasks" size="small" row-key="id" @row-click="openDetail">
+      <ElTable
+        v-else
+        :data="tasks"
+        size="small"
+        row-key="id"
+        max-height="440"
+        @row-click="openDetail"
+      >
         <ElTableColumn prop="label" label="元数据包" min-width="130" />
         <ElTableColumn label="类型" width="110">
           <template #default="{ row }">

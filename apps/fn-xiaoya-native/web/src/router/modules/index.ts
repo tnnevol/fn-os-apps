@@ -1,25 +1,22 @@
-import { AppRouteRecord } from '@/types/router'
+import type { AppRouteRecord } from '@/types/router'
 import { dashboardRoutes } from './dashboard'
 import { accountRoutes } from './account'
 import { metadataRoutes } from './metadata'
-import { syncRoutes } from './sync'
 import { logsRoutes } from './logs'
 import { serviceRoutes } from './service'
 import { settingsRoutes } from './settings'
 
 /**
- * 菜单顺序即数组顺序：运行概览 → 网盘授权 → 元数据 → 元数据同步
- * → 小雅服务 → 应用日志 → 设置。
+ * 菜单顺序：运行概览 → 网盘授权 → 小雅服务 → 高级配置 → 元数据 → 应用日志。
  *
- * 前六项是日常操作路径；设置里是低频的镜像、代理、访问控制，
- * 放最后符合「先看状态、再改配置」的习惯。
+ * 元数据同步已并入「元数据」页的标签页，不再单独占菜单；
+ * 高级配置（原设置）放中间偏后，日常操作仍以状态与授权为主。
  */
 export const routeModules: AppRouteRecord[] = [
   dashboardRoutes,
   accountRoutes,
-  metadataRoutes,
-  syncRoutes,
   serviceRoutes,
-  logsRoutes,
-  settingsRoutes
+  settingsRoutes,
+  metadataRoutes,
+  logsRoutes
 ]

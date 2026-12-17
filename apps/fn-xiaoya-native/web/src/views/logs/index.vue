@@ -16,6 +16,9 @@
   defineOptions({ name: 'AppLogs' })
 
   const logs = ref('')
+  const containerLogs = ref('')
+  const tvLogs = ref('')
+  const serviceReasons = ref<Record<string, string>>({})
   const path = ref('')
   const available = ref(true)
   const reason = ref('')
@@ -51,7 +54,28 @@
     pageHeight.value = `${Math.max(320, window.innerHeight - top - 24)}px`
   }
 
-  const lineCount = computed(() => (logs.value === '' ? 0 : logs.value.split('\n').length))
+  /**
+   * 合并展示：应用日志 + 小雅服务 + TV 连接器。
+   *
+   * 用户排查问题时不关心日志来自哪个容器，但需要知道来源；每行加
+   * `[来源]` 前缀，容器日志不再单独占一个菜单。
+   */
+  const displayLogs = computed(() => {
+    const sections: string[] = []
+    const add = (label: string, text: string) => {
+      const body = text.split('\n').filter((line) => line.trim() !== '')
+      if (body.length === 0) return
+      sections.push(`===== ${label} =====`, ...body.map((line) => `[${label}] ${line}`))
+    }
+    add('应用', logs.value)
+    add('小雅服务', containerLogs.value)
+    add('TV连接器', tvLogs.value)
+    return sections.join('\n')
+  })
+
+  const lineCount = computed(() =>
+    displayLogs.value === '' ? 0 : displayLogs.value.split('\n').length
+  )
 
   function formatSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`
@@ -69,6 +93,7 @@
 
   /** SSE 连接；页面卸载时关闭，浏览器会自动重连断开的流。 */
   let stream: EventSource | undefined
+  const containerStreams: EventSource[] = []
 
   /**
    * 应用日志变化由服务端推送。
@@ -100,6 +125,39 @@
     })
   }
 
+  /**
+   * 订阅容器日志。
+   *
+   * @param {'alist'|'tvtoken'} service 服务标识
+   * @param {import('vue').Ref<string>} target 目标文本
+   */
+  function startContainerStream(service: 'alist' | 'tvtoken', target: import('vue').Ref<string>) {
+    const stream = new EventSource(eventStreamUrl(`/api/events/alist-log?service=${service}`))
+    stream.addEventListener('snapshot', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          logs?: string
+          unavailable?: string
+          reason?: string
+        }
+        if (typeof data.logs === 'string') target.value = data.logs
+        if (data.unavailable) serviceReasons.value[service] = data.unavailable
+      } catch {
+        // 忽略单条异常
+      }
+    })
+    stream.addEventListener('append', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { line?: string }
+        if (typeof data.line !== 'string') return
+        target.value = target.value === '' ? data.line : `${target.value}\n${data.line}`
+      } catch {
+        // 忽略单条异常
+      }
+    })
+    return stream
+  }
+
   async function load() {
     // 一次取 1000 行：排查「启动失败」通常要看上下文，200 行常被截断
     loading.value = true
@@ -114,7 +172,7 @@
   }
 
   // 首次渲染后也要贴底：否则打开页面看到的是最旧的一段
-  watch(logs, () => {
+  watch(displayLogs, () => {
     void scrollToBottom()
   })
 
@@ -123,7 +181,7 @@
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(logs.value)
+      await navigator.clipboard.writeText(displayLogs.value)
       ElMessage.success('已复制到剪贴板')
     } catch {
       // 非安全上下文（http + 非 localhost）里 Clipboard API 不可用
@@ -137,17 +195,23 @@
     // 先用 REST 拿一次（SSE 建连前也可能已有日志），再接实时推送
     void load()
     startStream()
+    containerStreams.push(startContainerStream('alist', containerLogs))
+    containerStreams.push(startContainerStream('tvtoken', tvLogs))
   })
 
   onUnmounted(() => {
     window.removeEventListener('resize', updateHeight)
     stream?.close()
+    containerStreams.forEach((item) => item.close())
   })
 </script>
 
 <template>
   <div ref="rootEl" class="app-log" :style="{ height: pageHeight }">
-    <GlassPanel title="应用日志" :description="`来源：${path || '应用数据目录 / server.log'}`">
+    <GlassPanel
+      title="应用日志"
+      :description="`应用日志 + 小雅服务 + TV 连接器；应用日志文件：${path || '应用数据目录 / server.log'}`"
+    >
       <template #header>
         <div class="app-log__header">
           <ElButton size="small" :loading="loading" @click="load"> 刷新 </ElButton>
@@ -165,7 +229,7 @@
       />
 
       <div v-else ref="viewerEl" class="app-log__viewer" :class="{ 'app-log__viewer--wrap': wrap }">
-        <pre class="app-log__text">{{ logs }}</pre>
+        <pre class="app-log__text">{{ displayLogs }}</pre>
       </div>
 
       <div class="app-log__footer">

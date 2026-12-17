@@ -16,7 +16,7 @@
  *
  * 所以判断必须交给 SDK：等 `ready()` 之后读 `sdk.isStandaloneWeb`。
  */
-import type { TrimApp } from '@trimjs/web-app'
+import { TrimApp } from '@trimjs/web-app'
 
 /** 目录选择器可展示的侧边栏分组。 */
 type SidebarGroup = 'myFiles' | 'otherShare' | 'external' | 'remote' | 'favorites' | 'team'
@@ -44,8 +44,9 @@ async function getSdk(): Promise<TrimApp | null> {
   if (sdkPromise !== null) return sdkPromise
   sdkPromise = (async () => {
     try {
-      const mod = await import('@trimjs/web-app')
-      const sdk = new mod.TrimApp({ debug: false })
+      // 静态导入：动态 import 在升级后的旧 chunk 上会出现「无法加载飞牛 SDK」，
+      // 静态依赖保证 SDK 始终随主包加载。
+      const sdk = new TrimApp({ debug: false })
       // ready() 会等 postMessage 握手结束，之后 isStandaloneWeb 才可信。
       // 非宿主环境下 SDK 会依次探测：原生桥 1.5s + 扩展宿主 5s + postmate 1.5s，
       // 合计约 8s；超时太短会把真实宿主误判成不支持。

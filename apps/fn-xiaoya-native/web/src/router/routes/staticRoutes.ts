@@ -33,6 +33,8 @@ export const staticRoutes: AppRouteRecordRaw[] = [
   { path: '/metadata/tasks', redirect: '/metadata/packages', meta: { isHideTab: true } },
   { path: '/account/access', redirect: '/settings/general', meta: { isHideTab: true } },
   { path: '/settings', redirect: '/settings/general', meta: { isHideTab: true } },
+  // 元数据同步已并入元数据页的标签页，旧链接统一跳过去
+  { path: '/settings/sync', redirect: '/metadata/packages', meta: { isHideTab: true } },
   {
     path: '/403',
     name: 'Exception403',

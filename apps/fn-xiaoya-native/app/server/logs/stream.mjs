@@ -17,6 +17,7 @@ import { basename, dirname } from 'node:path'
 import { createChannel, createSession } from '../vendor/better-sse.mjs'
 import { alistLogs, streamContainerLogs } from '../docker/manager.mjs'
 import { getTask, listTasks, taskEvents } from '../tasks/engine.mjs'
+import { syncEvents, syncSnapshot } from '../sync/task.mjs'
 import { appLogPath, readAppLog } from './app-log.mjs'
 
 /**
@@ -45,6 +46,9 @@ const containerTailers = new Map()
 const containerRetryTimers = new Map()
 
 /** 任务通道：列表一份，单个任务各一份。 */
+const syncChannel = createChannel()
+let syncTimer = null
+
 const taskListChannel = createChannel()
 const taskDetailChannels = new Map()
 let taskListTimer = null
@@ -260,6 +264,30 @@ function scheduleTaskDetailPush(id, channel) {
     channel.broadcast(taskDetailSnapshot(id), 'snapshot')
   }, COALESCE_MS)
   taskDetailTimers.set(id, timer)
+}
+
+/**
+ * 元数据同步状态 SSE。
+ *
+ * 同步是长任务（扫描目录可能几分钟），轮询既慢又容易错过中间状态。
+ * 状态文件每次变更都会触发事件，这里合并 250ms 后推送完整快照。
+ *
+ * @param {object} ctx 路由上下文
+ * @returns {Promise<symbol>} 已自行写响应
+ */
+export async function syncSse({ req, res }) {
+  if (syncTimer === null) {
+    syncEvents.on('change', () => {
+      if (syncTimer !== null) return
+      syncTimer = setTimeout(() => {
+        syncTimer = null
+        syncChannel.broadcast(syncSnapshot(), 'snapshot')
+      }, COALESCE_MS)
+    })
+  }
+  const session = await attach(req, res, syncChannel)
+  session.push(syncSnapshot(), 'snapshot')
+  return RAW_RESPONSE
 }
 
 /**

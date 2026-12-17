@@ -8,105 +8,11 @@
   安全边界由后端负责：这里传的路径都会在服务端校验
   「必须落在已授权根内」，并检查当前用户 ACL。
 -->
-<template>
-  <div class="browser">
-    <div class="browser__toolbar">
-      <div class="browser__nav">
-        <ElButton size="small" :disabled="parent === null" @click="go(parent)">上一级</ElButton>
-        <ElButton size="small" :loading="loading" @click="load(current)">刷新</ElButton>
-      </div>
-      <div class="browser__actions">
-        <ElButton size="small" type="primary" @click="openCreate">新建文件夹</ElButton>
-      </div>
-    </div>
-
-    <p class="browser__path">
-      <span class="browser__path-label">位置</span>
-      <code>{{ current }}</code>
-    </p>
-
-    <ElTable
-      v-loading="loading"
-      :data="items"
-      empty-text="这个目录还是空的"
-      size="small"
-      row-key="path"
-      :show-overflow-tooltip="true"
-    >
-      <ElTableColumn label="名称" min-width="220">
-        <template #default="{ row }">
-          <span class="browser__name">
-            <ElIcon v-if="row.type === 'dir'"><Folder /></ElIcon>
-            <ElIcon v-else><Document /></ElIcon>
-            <a
-              v-if="row.type === 'dir'"
-              href="javascript:void(0)"
-              class="browser__link"
-              @click="go(row.path)"
-            >
-              {{ row.name }}
-            </a>
-            <span v-else>{{ row.name }}</span>
-          </span>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="类型" width="90">
-        <template #default="{ row }">
-          <ElTag :type="row.type === 'dir' ? 'primary' : 'info'" effect="light" size="small">
-            {{ row.type === 'dir' ? '文件夹' : '文件' }}
-          </ElTag>
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="大小" width="110">
-        <template #default="{ row }">
-          {{ row.type === 'dir' ? '—' : formatBytes(row.size) }}
-        </template>
-      </ElTableColumn>
-      <ElTableColumn label="修改时间" width="170">
-        <template #default="{ row }">{{ formatTime(row.mtime) }}</template>
-      </ElTableColumn>
-      <ElTableColumn label="操作" width="150" fixed="right">
-        <template #default="{ row }">
-          <ElButton size="small" text @click="openRename(asEntry(row))">重命名</ElButton>
-          <ElButton size="small" text type="danger" @click="remove(asEntry(row))">删除</ElButton>
-        </template>
-      </ElTableColumn>
-    </ElTable>
-
-    <!--
-      空状态交给 ElTable 自己显示。
-      之前在表格外又放了一个 ElEmpty，结果「暂无数据」和
-      「这个目录还是空的」同时出现在同一块区域里。
-    -->
-
-    <!-- 新建 / 重命名共用对话框 -->
-    <ElDialog
-      v-model="dialog"
-      :title="dialogMode === 'create' ? '新建文件夹' : '重命名'"
-      width="440px"
-      :append-to-body="true"
-    >
-      <!--
-        不要 label：对话框标题已说明操作（新建文件夹 / 重命名），
-        再给表单加标签是同一句话写两遍。把含义放进 placeholder 即可。
-      -->
-      <ElInput
-        v-model="dialogName"
-        :placeholder="dialogMode === 'create' ? '请输入文件夹名称' : '请输入新名称'"
-        @keyup.enter="submitDialog"
-      />
-      <template #footer>
-        <ElButton @click="dialog = false">取消</ElButton>
-        <ElButton type="primary" :loading="submitting" @click="submitDialog">确定</ElButton>
-      </template>
-    </ElDialog>
-  </div>
-</template>
-
 <script setup lang="ts">
   import { onMounted, ref } from 'vue'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { Document, Folder } from '@element-plus/icons-vue'
+  import { openPathInFileManager } from '@/utils/trimAuth'
   import {
     createMediaFolder,
     deleteMediaEntry,
@@ -116,6 +22,19 @@
   } from '@/api/xiaoya'
 
   const props = defineProps<{ root: string }>()
+
+  /**
+   * 用飞牛文件管理器打开条目。
+   *
+   * 打开目录和文件都走 openFileManager：它会定位到所在目录/文件，
+   * 用户不必再自己一层层找。
+   */
+  async function openEntry(entry: MediaEntry) {
+    const result = await openPathInFileManager(entry.path)
+    if (!result.supported) {
+      ElMessage.warning(result.reason ?? `无法打开文件管理器：${entry.path}`)
+    }
+  }
 
   const current = ref('')
   const parent = ref<string | null>(null)
@@ -227,6 +146,103 @@
 
   defineExpose({ reload: () => load(current.value || props.root) })
 </script>
+
+<template>
+  <div class="browser">
+    <div class="browser__toolbar">
+      <div class="browser__nav">
+        <ElButton size="small" :disabled="parent === null" @click="go(parent)"> 上一级 </ElButton>
+        <ElButton size="small" :loading="loading" @click="load(current)"> 刷新 </ElButton>
+      </div>
+    </div>
+
+    <p class="browser__path">
+      <span class="browser__path-label">位置</span>
+      <code>{{ current }}</code>
+    </p>
+
+    <ElTable
+      v-loading="loading"
+      max-height="460"
+      :data="items"
+      empty-text="这个目录还是空的"
+      size="small"
+      row-key="path"
+      :show-overflow-tooltip="true"
+    >
+      <ElTableColumn label="名称" min-width="220">
+        <template #default="{ row }">
+          <span class="browser__name">
+            <ElIcon v-if="row.type === 'dir'"><Folder /></ElIcon>
+            <ElIcon v-else><Document /></ElIcon>
+            <a
+              v-if="row.type === 'dir'"
+              href="javascript:void(0)"
+              class="browser__link"
+              @click="go(row.path)"
+            >
+              {{ row.name }}
+            </a>
+            <span v-else>{{ row.name }}</span>
+          </span>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="类型" width="90">
+        <template #default="{ row }">
+          <ElTag :type="row.type === 'dir' ? 'primary' : 'info'" effect="light" size="small">
+            {{ row.type === 'dir' ? '文件夹' : '文件' }}
+          </ElTag>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="大小" width="110">
+        <template #default="{ row }">
+          {{ row.type === 'dir' ? '—' : formatBytes(row.size) }}
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="修改时间" width="170">
+        <template #default="{ row }">
+          {{ formatTime(row.mtime) }}
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="操作" width="260" fixed="right">
+        <template #default="{ row }">
+          <ElButton size="small" text type="primary" @click="openCreate"> 新建文件夹 </ElButton>
+          <ElButton size="small" text @click="openEntry(asEntry(row))"> 打开 </ElButton>
+          <ElButton size="small" text @click="openRename(asEntry(row))"> 重命名 </ElButton>
+          <ElButton size="small" text type="danger" @click="remove(asEntry(row))"> 删除 </ElButton>
+        </template>
+      </ElTableColumn>
+    </ElTable>
+
+    <!--
+      空状态交给 ElTable 自己显示。
+      之前在表格外又放了一个 ElEmpty，结果「暂无数据」和
+      「这个目录还是空的」同时出现在同一块区域里。
+    -->
+
+    <!-- 新建 / 重命名共用对话框 -->
+    <ElDialog
+      v-model="dialog"
+      :title="dialogMode === 'create' ? '新建文件夹' : '重命名'"
+      width="440px"
+      :append-to-body="true"
+    >
+      <!--
+        不要 label：对话框标题已说明操作（新建文件夹 / 重命名），
+        再给表单加标签是同一句话写两遍。把含义放进 placeholder 即可。
+      -->
+      <ElInput
+        v-model="dialogName"
+        :placeholder="dialogMode === 'create' ? '请输入文件夹名称' : '请输入新名称'"
+        @keyup.enter="submitDialog"
+      />
+      <template #footer>
+        <ElButton @click="dialog = false"> 取消 </ElButton>
+        <ElButton type="primary" :loading="submitting" @click="submitDialog"> 确定 </ElButton>
+      </template>
+    </ElDialog>
+  </div>
+</template>
 
 <style lang="scss" scoped>
   .browser {

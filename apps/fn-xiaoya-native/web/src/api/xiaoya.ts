@@ -399,6 +399,10 @@ export interface SyncState {
   skipped: number
   failed: number
   message: string
+  /** 当前阶段：scanning/diffing/downloading/done/failed */
+  stage: string
+  /** 0-100 的总体进度 */
+  progress: number
   logs: string[]
   running: boolean
 }
@@ -514,6 +518,32 @@ export function pollTvTokenQr(sessionId: string) {
 /** 当前 Open Token 来源：tv = TV 扫码，bridge = 公共桥。 */
 export function fetchOpenTokenMode() {
   return request.get<ApiEnvelope<{ mode: 'tv' | 'bridge' }>>({ url: '/api/auth/open-token/mode' })
+}
+
+/** TV 连接器状态。 */
+export interface TvConnectorStatus {
+  exists: boolean
+  running: boolean
+  statusText: string
+  image: string
+}
+
+export function fetchTvConnectorStatus() {
+  return request.get<ApiEnvelope<TvConnectorStatus>>({ url: '/api/tv/status' })
+}
+
+export function tvConnectorAction(action: 'start' | 'stop' | 'restart') {
+  return request.post<ApiEnvelope<{ action: string; message: string }>>({
+    url: '/api/tv/action',
+    data: { action }
+  })
+}
+
+/** 应用运行路径（配置目录、媒体目录）。 */
+export function fetchPaths() {
+  return request.get<ApiEnvelope<{ configDir: string; mediaRoot: string }>>({
+    url: '/api/system/paths'
+  })
 }
 
 export function fetchAliyunFolders(parent = 'root') {

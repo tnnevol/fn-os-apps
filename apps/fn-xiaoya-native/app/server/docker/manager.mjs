@@ -21,6 +21,9 @@ import { readOpenTokenMode, TV_TOKEN_ENDPOINT } from '../auth/tv-token.mjs'
 /** TV Token 连接器：镜像、容器名与容器内访问地址。 */
 const TV_TOKEN_IMAGE = 'ddsderek/xiaoya-glue:aliyuntvtoken_connector'
 export const TV_TOKEN_CONTAINER = 'fn-xiaoya-aliyuntvtoken'
+/** TV 连接器独立 compose：启动它不应该把小雅主服务一起带起来。 */
+const TV_COMPOSE_FILE = 'docker-compose.tv.yaml'
+const TV_COMPOSE_PROJECT = 'fn-xiaoya-tv'
 
 /** compose 里的服务名：compose 子命令按服务名寻址，不是容器名。 */
 const TV_TOKEN_SERVICE = 'aliyuntvtoken'
@@ -151,20 +154,112 @@ ${portLines}
       - "/usr/share/zoneinfo:/usr/share/zoneinfo:ro"
     environment:
       TZ: Asia/Shanghai
+`
+}
 
+/**
+ * 生成 TV 连接器单独的 compose 文件。
+ *
+ * 用户只想登录 TV Token 时不应该顺带启动小雅主服务，因此连接器使用
+ * 独立项目与文件；端口与网络方式的处理与主 compose 保持一致。
+ *
+ * @param {string} image 小雅镜像（决定 hostmode 还是 bridge）
+ * @returns {string} 文件内容
+ */
+function tvComposeYaml(image) {
+  const hostMode = image === 'xiaoyaliu/alist:hostmode'
+  const tvPortLine = hostMode
+    ? '      - "127.0.0.1:34278:34278"'
+    : '      - "34278:34278"'
+  return `# 由 fn-xiaoya-native 自动生成，请勿手工编辑。
+# TV Token 连接器独立于小雅主服务，按需启停。
+services:
   aliyuntvtoken:
     image: ${TV_TOKEN_IMAGE}
     container_name: ${TV_TOKEN_CONTAINER}
-    # 默认不启动：标准 Open Token 不被 TV 端接受（真机实测 500 KeyError: 'data'），
-    # 强行默认启用会让小雅的 AliyundriveCron 刷新失败。需要时在设置里一键开启，
-    # 启动参数会带上 --profile tvtoken。
-    profiles: ["tvtoken"]
     restart: unless-stopped
     ports:
 ${tvPortLine}
     environment:
       TZ: Asia/Shanghai
 `
+}
+
+/**
+ * 写入 TV 连接器 compose 文件并返回路径。
+ *
+ * @param {string} image 小雅镜像
+ * @returns {string} compose 文件绝对路径
+ */
+function writeTvCompose(image = readAlistImage()) {
+  ensureDirs()
+  const path = join(composeDir, TV_COMPOSE_FILE)
+  writeFileSync(path, tvComposeYaml(image), { mode: 0o644 })
+  return path
+}
+
+/**
+ * 执行 TV 连接器 compose 子命令。
+ *
+ * @param {string} subcommand compose 子命令
+ * @param {string[]} [extraArgs] 附加参数
+ * @param {{timeoutMs?: number}} [options] 超时
+ * @returns {Promise<{code: number, stdout: string, stderr: string}>} 结果
+ */
+async function runTvCompose(subcommand, extraArgs = [], options = {}) {
+  const file = writeTvCompose()
+  return runDocker(
+    ['compose', '-f', file, '--project-directory', composeDir, '-p', TV_COMPOSE_PROJECT, subcommand, ...extraArgs],
+    options,
+  )
+}
+
+/**
+ * TV 连接器运行状态。
+ *
+ * @returns {Promise<{exists: boolean, running: boolean, statusText: string, image: string}>} 状态
+ */
+export async function tvConnectorStatus() {
+  const result = await runDocker([
+    'ps', '-a',
+    '--filter', `name=^/${TV_TOKEN_CONTAINER}$`,
+    '--format', '{{.Status}}',
+  ])
+  const statusText = result.code === 0 ? result.stdout.trim() : ''
+  return {
+    exists: statusText !== '',
+    running: /^Up /i.test(statusText),
+    statusText,
+    image: TV_TOKEN_IMAGE,
+  }
+}
+
+/**
+ * 启动/停止/重启 TV 连接器。
+ *
+ * @param {'start'|'stop'|'restart'} action 操作
+ * @returns {Promise<{action: string, message: string}>} 结果
+ */
+export async function tvConnectorAction(action) {
+  if (!['start', 'stop', 'restart'].includes(action)) {
+    throw badRequest(`不支持的操作：${action}`, '仅支持启动、停止、重启')
+  }
+  if (action === 'start') {
+    const result = await runTvCompose('up', ['-d'], { timeoutMs: 600_000 })
+    if (result.code !== 0) {
+      throw serverError(
+        `TV 连接器启动失败：${firstLine(result.stderr) || '未知原因'}`,
+        '请检查 Docker 与镜像拉取情况后重试',
+      )
+    }
+    return { action, message: 'TV 连接器已启动' }
+  }
+  if (action === 'stop') {
+    await runTvCompose('down', [], { timeoutMs: 120_000 })
+    return { action, message: 'TV 连接器已停止' }
+  }
+  await runTvCompose('restart', [], { timeoutMs: 180_000 })
+  return { action, message: 'TV 连接器已重启' }
 }
 
 /**
@@ -181,16 +276,16 @@ const EMBY_PORTS = ['2345:2345', '2346:2346', '2347:2347']
 /** 当前应映射哪个宿主端口，用于启动前的冲突检查。 */
 export function alistHostPorts(includeEmby) {
   /*
-   * 34278 是 TV Token 连接器的宿主端口（只绑回环）。
-   * 一起检查：被占用的后果是整个 compose 起不来，而报错信息只会是
-   * docker 的端口冲突，用户很难联想到是一个旧的连接器没停。
+   * TV 连接器已拆成独立 compose/项目，34278 不再属于小雅启动的端口集合。
+   * 把它算进来会导致「连接器已启动 → 小雅启动报端口占用」，两个服务
+   * 明明可以同时运行。
    */
   const ports = includeEmby ? [5678, 2345, 2346, 2347] : [5678]
-  return [...ports, 34278]
+  return ports
 }
 
 /** 是否启用内置 TV Token 连接器（默认关闭，见 compose 里的说明）。 */
-function readTvTokenSwitch() {
+export function readTvTokenSwitch() {
   try {
     return readConfig().switches?.tvTokenConnector === true
   }
@@ -291,13 +386,13 @@ export async function applyTvTokenConnector(enabled) {
     return { message: '当前使用 TV Token 换取地址，已保持不动' }
   }
   if (enabled) {
-    await runCompose('up', ['-d', TV_TOKEN_SERVICE], { timeoutMs: 600_000 })
+    await tvConnectorAction('start')
     const decision = await decideTvTokenAfterStart()
     return { message: decision.message }
   }
 
   try {
-    await runCompose('rm', ['-s', '-f', TV_TOKEN_SERVICE], { timeoutMs: 120_000 })
+    await tvConnectorAction('stop')
   }
   catch {
     // 容器本来就不存在时 compose 会报错，不影响后续切回公共地址

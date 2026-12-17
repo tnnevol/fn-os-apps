@@ -7,20 +7,20 @@
   前端只负责不提供越界入口。
 -->
 <script setup lang="ts">
-  import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+  import { computed, onMounted, ref } from 'vue'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
-  import { router } from '@/router'
   import {
     alistAction,
     fetchAddresses,
     fetchAlistImage,
-    fetchAlistLogs,
-    eventStreamUrl,
     fetchAlistStatus,
+    fetchTvConnectorStatus,
+    tvConnectorAction,
     type AddressInfo,
-    type AlistStatus
+    type AlistStatus,
+    type TvConnectorStatus
   } from '@/api/xiaoya'
 
   defineOptions({ name: 'ServiceAlist' })
@@ -29,6 +29,8 @@
   const BASE_PREFIX = '/app/fn-xiaoya-native'
 
   const status = ref<AlistStatus | null>(null)
+  const tvStatus = ref<TvConnectorStatus | null>(null)
+  const tvActing = ref(false)
   /** 地址信息：用于拼小雅面板的直达链接 */
   const addresses = ref<AddressInfo | null>(null)
   /**
@@ -74,28 +76,13 @@
   }
 
   const image = ref('')
-  const logs = ref('')
   const loading = ref(false)
   const acting = ref(false)
-  const logsLoading = ref(false)
-  /**
-   * 新日志到达时滚动到底部。
-   *
-   * 默认开：容器日志以「看最新一行」为主（启动失败原因往往在末尾）。
-   * 关掉后可以停在某段历史日志上，不被定时刷新顶走。
-   */
-  const autoScroll = ref(true)
-  const logsEl = ref<HTMLElement>()
 
-  /** 后端报告的「日志暂不可用」原因；非空时不展示空白 */
-  const logsUnavailable = ref('')
-  const logsReason = ref('')
-
-  /** 拉取容器状态与镜像信息。 */
+  /** 拉取小雅容器状态与镜像版本。 */
   async function load() {
     loading.value = true
     try {
-      // Docker 未就绪时状态接口会失败；不能因此让整页报错
       const [statusRes, imageRes] = await loadAll([fetchAlistStatus(), fetchAlistImage()])
       if (statusRes.data) status.value = statusRes.data.data
       if (imageRes.data) image.value = imageRes.data.data.image
@@ -104,124 +91,37 @@
     }
   }
 
-  /** 容器日志 SSE；卸载时关闭。 */
-  let logStream: EventSource | undefined
-
-  /**
-   * 订阅容器日志实时推送。
-   *
-   * 服务端跑的是 `docker logs -f`，日志产生即推送；`snapshot` 用于首帧
-   * 与容器重建后的全量覆盖，`append` 只带来新行，前端追加即可。
-   */
-  function startLogStream() {
-    logStream = new EventSource(eventStreamUrl('/api/events/alist-log?service=alist'))
-    logStream.addEventListener('snapshot', (event) => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data) as {
-          logs?: string
-          unavailable?: string
-          reason?: string
-          snapshot?: boolean
-        }
-        // 只有带 logs 的快照才覆盖内容；纯「不可用」通知不能清空已有日志
-        if (typeof data.logs === 'string') {
-          logs.value = data.logs
-          void scrollLogsToBottom()
-        }
-        if (data.unavailable !== undefined) logsUnavailable.value = data.unavailable
-        if (data.reason !== undefined) logsReason.value = data.reason
-      } catch {
-        // 解析失败忽略本条
-      }
-    })
-    logStream.addEventListener('append', (event) => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data) as { line?: string }
-        if (typeof data.line !== 'string') return
-        logs.value = logs.value === '' ? data.line : `${logs.value}\n${data.line}`
-        void scrollLogsToBottom()
-      } catch {
-        // 同上
-      }
-    })
-  }
-
-  /** 贴底（受「开启日志触底」开关控制）。 */
-  async function scrollLogsToBottom() {
-    if (!autoScroll.value) return
-    await nextTick()
-    const el = logsEl.value
-    if (el) el.scrollTop = el.scrollHeight
-  }
-
-  /** 提示里提到「应用日志」时，给一个能直接跳过去的入口。 */
-  const showAppLogLink = computed(() => /应用日志/.test(logDisplay.value))
-
-  function goAppLog() {
-    void router.push('/logs')
-  }
-
-  /**
-   * 日志区展示内容。
-   *
-   * 拉取失败或 Docker 不可用时，后端会返回 unavailable 而不是 500，
-   * 这里把它翻译成一句人话，避免一片空白让人以为页面挂了。
-   */
-  const logDisplay = computed(() => {
-    if (logs.value !== '') return logs.value
-    if (logsUnavailable.value !== '') {
-      return `（无法读取日志：${logsUnavailable.value}${
-        logsReason.value ? `；${logsReason.value}` : ''
-      }）`
-    }
-    return '（暂无日志，容器可能尚未创建）'
-  })
-
-  /** 日志请求进行中标记；与按钮 loading 分开，静默刷新也要防重入。 */
-  let logsInFlight = false
-
-  /** 拉取容器日志。 */
-  async function loadLogs() {
-    if (logsInFlight) return
-    logsInFlight = true
-    logsLoading.value = true
+  /** 读取 TV 连接器状态。 */
+  async function loadTv() {
     try {
-      const res = await fetchAlistLogs(200)
-      logs.value = res.data.logs ?? ''
-      logsUnavailable.value = res.data.unavailable ?? ''
-      logsReason.value = res.data.reason ?? ''
-    } catch (error) {
-      // Docker 未运行 / 容器未创建时该接口返回 500。
-      // 自动刷新会周期性触发，若不吞掉错误就会变成每 5 秒一条
-      // 未捕获的 Promise 拒绝，控制台被刷屏。
-      // 这里把原因写进日志区，用户看得到，且不打断自动刷新。
-      const message = error instanceof Error ? error.message : String(error)
-      logs.value = `（无法读取日志：${message}）`
-    } finally {
-      // 先贴底再收 loading：否则按钮回弹与滚动错开，看起来会闪一下
-      await nextTick()
-      const el = logsEl.value
-      if (el && autoScroll.value) el.scrollTop = el.scrollHeight
-      logsInFlight = false
-      logsLoading.value = false
+      const res = await fetchTvConnectorStatus()
+      tvStatus.value = res.data
+    } catch {
+      tvStatus.value = null
     }
   }
 
+  /** TV 连接器启停。 */
+  async function actTv(action: 'start' | 'stop' | 'restart') {
+    tvActing.value = true
+    try {
+      const res = await tvConnectorAction(action)
+      ElMessage.success(res.data.message)
+      await loadTv()
+    } finally {
+      tvActing.value = false
+    }
+  }
   async function act(action: 'start' | 'stop' | 'restart' | 'update') {
     acting.value = true
     try {
       const res = await alistAction(action)
       ElMessage.success(res.data.message)
       await load()
-      await loadLogs()
     } finally {
       acting.value = false
     }
   }
-
-  onUnmounted(() => {
-    logStream?.close()
-  })
 
   onMounted(async () => {
     await load()
@@ -232,9 +132,7 @@
     } catch {
       addresses.value = null
     }
-    // 先用 REST 取一次（含不可用原因），再接 SSE 实时增量
-    void loadLogs()
-    startLogStream()
+    void loadTv()
   })
 </script>
 
@@ -310,32 +208,57 @@
       </div>
     </GlassPanel>
 
-    <GlassPanel title="容器日志" description="只读取最近 200 行，避免大日志拖慢页面">
-      <template #header>
-        <div class="alist__log-controls">
-          <span class="alist__auto-scroll">
-            <ElSwitch v-model="autoScroll" size="small" />
-            {{ autoScroll ? '开启日志触底' : '关闭日志触底' }}
-          </span>
-          <ElButton size="small" :loading="logsLoading" @click="loadLogs()"> 刷新 </ElButton>
+    <GlassPanel title="TV 连接器" description="115 转存扫码用的独立服务，与主服务分开启停">
+      <div class="alist__tv">
+        <div>
+          <p class="alist__tv-state">
+            <ElTag :type="tvStatus?.running ? 'success' : 'info'" effect="light" size="small">
+              {{ tvStatus?.running ? '运行中' : '未启动' }}
+            </ElTag>
+            <span class="alist__tv-text">{{ tvStatus?.statusText || '未创建' }}</span>
+          </p>
+          <p class="alist__open-hint"> 仅 TV Token 扫码时需要；扫码成功后若不启用会保持关闭。 </p>
         </div>
-      </template>
-      <pre ref="logsEl" class="alist__logs">{{ logDisplay }}</pre>
-      <!--
-        「可查看应用日志」是容器日志页里最常出现的一句提示。它是句文字，
-        用户还得自己去菜单里找，所以在下面直接给一个入口。
-      -->
-      <p v-if="showAppLogLink" class="alist__log-link">
-        <ElLink type="primary" :underline="false" @click="goAppLog"> 打开应用日志 </ElLink>
-      </p>
+        <div class="alist__actions">
+          <ElButton
+            v-if="!tvStatus?.running"
+            size="small"
+            type="primary"
+            :loading="tvActing"
+            @click="actTv('start')"
+          >
+            启动
+          </ElButton>
+          <template v-else>
+            <ElButton size="small" :loading="tvActing" @click="actTv('restart')"> 重启 </ElButton>
+            <ElButton size="small" :loading="tvActing" @click="actTv('stop')"> 停止 </ElButton>
+          </template>
+        </div>
+      </div>
     </GlassPanel>
   </div>
 </template>
 
 <style lang="scss" scoped>
   .alist {
-    &__log-link {
-      margin: 8px 0 0;
+    &__tv {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    &__tv-state {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin: 0;
+    }
+
+    &__tv-text {
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
     }
 
     // 卡片间统一 20px 间距：由容器控制，不依赖 GlassPanel 的相邻兄弟选择器

@@ -426,6 +426,8 @@ export function needsSync(mediaBase, entry, options = {}) {
  */
 export async function syncEntry(mediaBase, entry, config) {
   const source = await resolveMirror()
+  const existed = existsSync(localPathOf(mediaBase, entry))
+  const action = existed ? 'updated' : 'added'
   /*
    * 按路径段编码：文件名里可能有 #、?、空格，整体 encodeURI 会把 #
    * 当成 fragment，下载到的就是错误内容。
@@ -458,7 +460,7 @@ export async function syncEntry(mediaBase, entry, config) {
     writeFileSync(metaPath, '')
   }
 
-  return { path: localPath, bytes: buffer.length }
+  return { path: localPath, bytes: buffer.length, action }
 }
 
 /**

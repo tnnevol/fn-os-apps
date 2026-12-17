@@ -200,6 +200,10 @@
 
   const aliStatusText = computed(() => STATUS_TEXT[ali.status] ?? ali.status)
   const panStatusText = computed(() => STATUS_TEXT[pan.status] ?? pan.status)
+  /** 已授权时按钮显示「重新登录」，否则「扫码登录」 */
+  const aliAuthorized = computed(() => config.value.secrets?.refreshToken?.configured === true)
+  const panAuthorized = computed(() => config.value.secrets?.cookie115?.configured === true)
+  const tvAuthorized = computed(() => config.value.secrets?.openToken?.configured === true)
 
   /** 转存目录选择对话框 */
   const folderVisible = ref(false)
@@ -518,7 +522,7 @@
                 <p>用阿里云盘 App 扫码授权</p>
               </div>
               <ElButton type="primary" :loading="ali.loading" @click="startAli">
-                生成二维码
+                {{ aliAuthorized ? '重新登录' : '扫码登录' }}
               </ElButton>
             </template>
           </div>
@@ -532,13 +536,18 @@
         <ElCol :xs="24" :md="7">
           <div class="pan__scan">
             <template v-if="tv.qr !== ''">
-              <QrCanvas :content="tv.qr" :size="160" />
+              <div class="pan__qr-wrap">
+                <QrCanvas :content="tv.qr" :size="160" />
+                <div v-if="tv.done" class="pan__qr-mask">
+                  <div class="pan__qr-success"> ✓<span>扫码成功</span> </div>
+                </div>
+              </div>
               <p class="pan__state">
                 {{ tvStatusText }}
               </p>
               <div class="pan__actions">
                 <ElButton size="small" :loading="tv.polling" @click="pollTv"> 刷新 </ElButton>
-                <ElButton size="small" text @click="startTv"> 重新生成 </ElButton>
+                <ElButton size="small" text @click="startTv"> 重新登录 </ElButton>
               </div>
             </template>
             <template v-else>
@@ -549,7 +558,7 @@
                 <p>TV Token 扫码（115 转存）</p>
               </div>
               <ElButton type="primary" :loading="tv.loading" @click="startTv">
-                生成二维码
+                {{ tvAuthorized ? '重新登录' : '扫码登录' }}
               </ElButton>
             </template>
             <ElTag v-if="openTokenMode === 'tv'" size="small" type="success" class="pan__tv-mode">
@@ -637,13 +646,18 @@
               </ElSelect>
             </div>
             <template v-if="pan.qr !== null">
-              <QrCanvas :content="pan.qr" :size="160" />
+              <div class="pan__qr-wrap">
+                <QrCanvas :content="pan.qr" :size="160" />
+                <div v-if="pan.done" class="pan__qr-mask">
+                  <div class="pan__qr-success"> ✓<span>扫码成功</span> </div>
+                </div>
+              </div>
               <p class="pan__state">
                 {{ panStatusText }}
               </p>
               <div class="pan__actions">
                 <ElButton size="small" :loading="pan.polling" @click="poll115"> 刷新 </ElButton>
-                <ElButton size="small" text @click="reset115"> 重新生成 </ElButton>
+                <ElButton size="small" text @click="reset115"> 重新登录 </ElButton>
               </div>
             </template>
             <template v-else>
@@ -654,7 +668,7 @@
                 <p>用 115 App 扫码授权</p>
               </div>
               <ElButton type="primary" :loading="pan.loading" @click="start115">
-                生成二维码
+                {{ panAuthorized ? '重新登录' : '扫码登录' }}
               </ElButton>
             </template>
             <p class="pan__hint"> 确认登录后会自动换取 Cookie 并写入配置。 </p>
@@ -879,6 +893,38 @@
       margin-top: 12px;
     }
 
+    &__qr-wrap {
+      position: relative;
+      display: inline-flex;
+    }
+
+    &__qr-mask {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgb(0 0 0 / 62%);
+      border-radius: 8px;
+      animation: pan-fade-in 0.25s ease-out;
+    }
+
+    &__qr-success {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      align-items: center;
+      font-size: 30px;
+      font-weight: 700;
+      color: #22c55e;
+      animation: pan-pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+
+      span {
+        font-size: 13px;
+        font-weight: 500;
+      }
+    }
+
     &__tv-mode {
       margin-left: 8px;
     }
@@ -916,6 +962,28 @@
     &__masked {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
+    }
+  }
+
+  @keyframes pan-fade-in {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes pan-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.5);
+    }
+
+    to {
+      opacity: 1;
+      transform: scale(1);
     }
   }
 </style>

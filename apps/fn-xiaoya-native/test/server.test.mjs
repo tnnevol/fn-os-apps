@@ -797,15 +797,17 @@ test('阿里转存 115：开启时写入真实内容，缺 Cookie 明确拒绝',
   store.writeConfig({ cookie115: '' })
 })
 
-test('compose：默认同时创建小雅与 TV Token 连接器，并写换取地址', async () => {
+test('compose：小雅与 TV Token 连接器分开，连接器用独立 compose', async () => {
   const manager = await import('../app/server/docker/manager.mjs')
 
   manager.writeCompose('xiaoyaliu/alist:latest')
   const yaml = readFileSync(join(paths.composeDir, 'docker-compose.yaml'), 'utf8')
   assert.match(yaml, /container_name: fn-xiaoya-alist/)
-  assert.match(yaml, /ddsderek\/xiaoya-glue:aliyuntvtoken_connector/)
-  assert.match(yaml, /container_name: fn-xiaoya-aliyuntvtoken/)
-  assert.match(yaml, /"34278:34278"/)
+  // 连接器不再与主服务同 compose，启动 TV 登录不会顺带拉起小雅
+  assert.doesNotMatch(yaml, /aliyuntvtoken/)
+
+  const tvStatus = await manager.tvConnectorStatus()
+  assert.equal(typeof tvStatus.running, 'boolean')
 
   // 换取地址由应用在启动前决定（用户不再手动配置）
   const tvFile = join(paths.configDir, 'open_tv_token_url.txt')

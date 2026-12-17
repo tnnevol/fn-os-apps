@@ -17,6 +17,7 @@
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import {
+    eventStreamUrl,
     fetchMediaDir,
     fetchSync,
     fetchSyncState,
@@ -147,6 +148,8 @@
     skipped: 0,
     failed: 0,
     message: '',
+    stage: 'idle',
+    progress: 0,
     logs: [],
     running: false
   })
@@ -476,7 +479,30 @@
     }
   }
 
-  let timer: ReturnType<typeof setInterval> | undefined
+  /** 同步状态 SSE；页面卸载时关闭。 */
+  let syncStream: EventSource | undefined
+
+  /** 阶段 → ElSteps 的 active 下标。 */
+  const stepActive = computed(() => {
+    switch (state.value.stage) {
+      case 'scanning':
+        return 0
+      case 'diffing':
+        return 1
+      case 'downloading':
+        return 2
+      case 'done':
+        return 4
+      default:
+        return 0
+    }
+  })
+
+  /** 总体进度：优先用后端 progress，未开始时为 0。 */
+  const progressPercent = computed(() => {
+    if (state.value.status === 'succeeded') return 100
+    return Math.min(100, Math.max(0, state.value.progress ?? 0))
+  })
 
   onMounted(async () => {
     await load()
@@ -488,14 +514,19 @@
         treeData.value = nodes
       })
       .catch(() => undefined)
-    // 同步是后台任务，轮询比让用户手点刷新更符合预期
-    timer = setInterval(() => {
-      if (state.value.running) void loadState()
-    }, 3000)
+    // 状态由 SSE 推送，扫描/下载/完成都会即时更新，不再轮询
+    syncStream = new EventSource(eventStreamUrl('/api/events/sync'))
+    syncStream.addEventListener('snapshot', (event) => {
+      try {
+        state.value = JSON.parse((event as MessageEvent).data) as SyncState
+      } catch {
+        // 忽略单条异常
+      }
+    })
   })
 
   onUnmounted(() => {
-    if (timer !== undefined) clearInterval(timer)
+    syncStream?.close()
   })
 </script>
 
@@ -670,6 +701,26 @@
         <ElButton size="small" :loading="loading" @click="loadState"> 刷新 </ElButton>
       </template>
 
+      <ElSteps :active="stepActive" simple finish-status="success" class="sync__steps">
+        <ElStep title="扫描目录" />
+        <ElStep title="计算差异" />
+        <ElStep title="下载文件" />
+        <ElStep title="完成" />
+      </ElSteps>
+
+      <ElProgress
+        :percentage="progressPercent"
+        :status="
+          state.status === 'failed'
+            ? 'exception'
+            : state.status === 'succeeded'
+              ? 'success'
+              : undefined
+        "
+        :stroke-width="8"
+        style="margin-bottom: 16px"
+      />
+
       <ElDescriptions :column="2" size="small" border>
         <ElDescriptionsItem label="状态">
           <ElTag :type="statusType" effect="light" size="small">
@@ -692,13 +743,6 @@
           {{ state.message || '—' }}
         </ElDescriptionsItem>
       </ElDescriptions>
-
-      <ElProgress
-        v-if="state.running && state.total > 0"
-        :percentage="Math.floor((state.done / state.total) * 100)"
-        :stroke-width="8"
-        style="margin-top: 16px"
-      />
 
       <!--
         日志不再在这里看：同步的运行日志与应用生命周期日志统一进

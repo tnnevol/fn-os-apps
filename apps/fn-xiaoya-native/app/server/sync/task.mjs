@@ -8,6 +8,7 @@
  * 但两者共用同一个串行约束：同一时间只跑一个重任务，
  * 否则两条路径同时写媒体目录，用户很难判断是哪边在动。
  */
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { badRequest, conflict, notFound } from '../http/respond.mjs'
@@ -17,6 +18,7 @@ import { resolveMediaDir } from '../trim/media-dir.mjs'
 import {
   fetchScanEntries,
   needsSync,
+  pruneMeta,
   readSyncConfig,
   syncEntry,
 } from './metadata.mjs'
@@ -29,6 +31,10 @@ const LOG_LIMIT = 300
 
 /** 当前运行中的同步任务；null 表示空闲。 */
 let running = null
+
+/** 同步状态变更事件（供 SSE 推送）。 */
+export const syncEvents = new EventEmitter()
+syncEvents.setMaxListeners(0)
 
 /** 提供的任务状态。 */
 function statePath() {
@@ -49,6 +55,8 @@ export function readSyncState() {
       skipped: raw?.skipped ?? 0,
       failed: raw?.failed ?? 0,
       message: raw?.message ?? '',
+      stage: raw?.stage ?? 'idle',
+      progress: raw?.progress ?? 0,
       logs: Array.isArray(raw?.logs) ? raw.logs : [],
     }
   }
@@ -63,6 +71,8 @@ export function readSyncState() {
       skipped: 0,
       failed: 0,
       message: '',
+      stage: 'idle',
+      progress: 0,
       logs: [],
     }
   }
@@ -73,6 +83,7 @@ function writeState(patch) {
   mkdirSync(stateDir, { recursive: true })
   const next = { ...readSyncState(), ...patch }
   writeFileSync(statePath(), JSON.stringify(next, null, 2), { mode: 0o600 })
+  syncEvents.emit('change')
   return next
 }
 
@@ -128,7 +139,9 @@ export function startSync() {
     downloaded: 0,
     skipped: 0,
     failed: 0,
-    message: '正在拉取线上文件列表',
+    message: '正在扫描线上目录',
+    stage: 'scanning',
+    progress: 0,
     logs: [],
   })
 
@@ -147,11 +160,14 @@ export function startSync() {
 async function runSync(mediaBase, config) {
   try {
     const scan = await fetchScanEntries(mediaBase, config.paths, ({ pages, entries: count }) => {
-      writeState({ message: `正在扫描目录：${pages} 个目录，${count} 个文件` })
+      writeState({
+        stage: 'scanning',
+        message: `正在扫描目录：${pages} 个目录，${count} 个文件`,
+      })
     })
     if (!scan.ok) {
       log(`拉取列表失败：${scan.reason}`)
-      writeState({ status: 'failed', finishedAt: Date.now(), message: scan.reason })
+      writeState({ status: 'failed', stage: 'failed', finishedAt: Date.now(), message: scan.reason })
       return
     }
 
@@ -164,6 +180,7 @@ async function runSync(mediaBase, config) {
        */
       writeState({
         status: 'failed',
+        stage: 'failed',
         finishedAt: Date.now(),
         message: `目录「${config.paths.join('、')}」下没有可同步的元数据文件`,
       })
@@ -173,7 +190,7 @@ async function runSync(mediaBase, config) {
 
     // 先整体判断哪些需要下载：让用户尽早看到「实际工作量」
     const pending = entries.filter(entry => needsSync(mediaBase, entry, { nfo: config.nfo }))
-    writeState({ total: pending.length })
+    writeState({ stage: 'diffing', total: pending.length, progress: 0, message: `需要更新 ${pending.length} 个文件` })
     log(`需要更新 ${pending.length} 个文件，跳过 ${entries.length - pending.length} 个已同步文件`)
 
     let done = 0
@@ -188,8 +205,9 @@ async function runSync(mediaBase, config) {
         const entry = queue.shift()
         if (entry === undefined) return
         try {
-          await syncEntry(mediaBase, entry, config)
+          const result = await syncEntry(mediaBase, entry, config)
           downloaded += 1
+          log(`${result.action === 'added' ? '新增' : '更新'} ${entry.dir}/${entry.name}`)
         }
         catch (error) {
           failed += 1
@@ -199,9 +217,11 @@ async function runSync(mediaBase, config) {
         // 每 10 个落一次盘，减少写放大又不至于丢太多进度
         if (done % 10 === 0 || done === pending.length) {
           writeState({
+            stage: 'downloading',
             done,
             downloaded,
             failed,
+            progress: pending.length > 0 ? Math.round((done / pending.length) * 100) : 0,
             message: `已处理 ${done}/${pending.length}`,
           })
         }
@@ -210,9 +230,13 @@ async function runSync(mediaBase, config) {
 
     await Promise.all(workers)
 
+    const pruned = pruneMeta(mediaBase)
+    if (pruned > 0) log(`删除失效的 strm 标记 ${pruned} 个`)
     log(`同步完成：更新 ${downloaded} 个，失败 ${failed} 个`)
     writeState({
       status: failed > 0 && downloaded === 0 ? 'failed' : 'succeeded',
+      stage: 'done',
+      progress: 100,
       finishedAt: Date.now(),
       done,
       downloaded,
@@ -223,7 +247,7 @@ async function runSync(mediaBase, config) {
   catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     log(`同步异常：${message}`)
-    writeState({ status: 'failed', finishedAt: Date.now(), message })
+    writeState({ status: 'failed', stage: 'failed', finishedAt: Date.now(), message })
   }
 }
 

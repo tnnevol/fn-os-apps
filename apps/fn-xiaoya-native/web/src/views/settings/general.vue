@@ -155,38 +155,6 @@
       怎么被访问」的配置，与镜像/代理一样属于低频但重要的开关。
     -->
     <AccessControl />
-
-    <GlassPanel title="运行信息" description="用于排查问题，这些目录由应用管理">
-      <ElDescriptions :column="1" size="small" border>
-        <ElDescriptionsItem label="应用版本">
-          {{ health?.version ?? '—' }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="运行模式">
-          {{ health?.mode === 'development' ? '开发（直连端口）' : '生产（飞牛网关）' }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="当前用户">
-          {{ health?.user.username || health?.user.uid || '—' }}
-          <ElTag v-if="health?.user.isAdmin" type="success" size="small" style="margin-left: 8px">
-            管理员
-          </ElTag>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="Docker">
-          <ElTag :type="health?.docker.available ? 'success' : 'danger'" size="small">
-            {{
-              health?.docker.available
-                ? `可用（${health.docker.version}）`
-                : health?.docker.reason || '不可用'
-            }}
-          </ElTag>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="配置目录">
-          {{ paths?.configDir ?? '—' }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="媒体目录">
-          {{ paths?.mediaRoot ?? '—' }}
-        </ElDescriptionsItem>
-      </ElDescriptions>
-    </GlassPanel>
   </div>
 </template>
 
