@@ -346,6 +346,23 @@
     flex-direction: column;
     gap: 20px;
 
+    /*
+     * 标签页把内容包了一层：flex gap 只作用于 .packages 的直接子元素，
+     * 标签页内的卡片之前因此变成上下紧贴。这里把间距下沉到 pane，
+     * 保持与其他页面一致的 20px。
+     */
+    &__tabs {
+      :deep(.el-tabs__content) {
+        padding-top: 4px;
+      }
+
+      :deep(.el-tab-pane) {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+    }
+
     &__controls {
       display: flex;
       gap: 8px;
