@@ -11,7 +11,7 @@
 <script setup lang="ts">
   import { onMounted, ref } from 'vue'
   import { ElMessage, ElMessageBox } from 'element-plus'
-  import { Document, Folder } from '@element-plus/icons-vue'
+  import { Document, Folder, MoreFilled } from '@element-plus/icons-vue'
   import { openPathInFileManager } from '@/utils/trimAuth'
   import {
     createMediaFolder,
@@ -154,6 +154,9 @@
         <ElButton size="small" :disabled="parent === null" @click="go(parent)"> 上一级 </ElButton>
         <ElButton size="small" :loading="loading" @click="load(current)"> 刷新 </ElButton>
       </div>
+      <div class="browser__actions">
+        <ElButton size="small" type="primary" @click="openCreate"> 新建文件夹 </ElButton>
+      </div>
     </div>
 
     <p class="browser__path">
@@ -204,12 +207,22 @@
           {{ formatTime(row.mtime) }}
         </template>
       </ElTableColumn>
-      <ElTableColumn label="操作" width="260" fixed="right">
+      <ElTableColumn label="操作" width="200" fixed="right">
         <template #default="{ row }">
-          <ElButton size="small" text type="primary" @click="openCreate"> 新建文件夹 </ElButton>
-          <ElButton size="small" text @click="openEntry(asEntry(row))"> 打开 </ElButton>
-          <ElButton size="small" text @click="openRename(asEntry(row))"> 重命名 </ElButton>
+          <ElButton size="small" text type="primary" @click="openEntry(asEntry(row))">
+            打开
+          </ElButton>
           <ElButton size="small" text type="danger" @click="remove(asEntry(row))"> 删除 </ElButton>
+          <ElDropdown trigger="click" @command="() => openRename(asEntry(row))">
+            <ElButton size="small" text class="browser__more">
+              <ElIcon><MoreFilled /></ElIcon>
+            </ElButton>
+            <template #dropdown>
+              <ElDropdownMenu>
+                <ElDropdownItem>重命名</ElDropdownItem>
+              </ElDropdownMenu>
+            </template>
+          </ElDropdown>
         </template>
       </ElTableColumn>
     </ElTable>
@@ -258,6 +271,10 @@
     &__actions {
       display: flex;
       gap: 8px;
+    }
+
+    &__more {
+      margin-left: 4px;
     }
 
     &__path {

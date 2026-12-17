@@ -51,13 +51,16 @@ async function getSdk(): Promise<TrimApp | null> {
       // 非宿主环境下 SDK 会依次探测：原生桥 1.5s + 扩展宿主 5s + postmate 1.5s，
       // 合计约 8s；超时太短会把真实宿主误判成不支持。
       //
-      await withTimeout(sdk.ready(), 9_000)
-      // 注意：不要用「握手是否超时」去覆盖 isStandaloneWeb。
-      // 飞牛桌面里页面是以 iframe 嵌入的，握手可能需要更久；
-      // 之前在这里强行置 true，导致明明在宿主内却走了 openAppAuth，
-      // 报「当前页面未运行在飞牛桌面内」。
-      // 判断交给 resolveStandalone()：它以「是否在 iframe 内」这个
-      // 客观事实为准，超时只影响是否等得到 SDK 自己的结论。
+      // 注意：ready() 超时或被宿主拒绝时不能把 sdk 丢掉。
+      // 之前这里把异常直接抛到外层 catch，结果在 NAS iframe 里报
+      // 「当前环境无法加载飞牛 SDK」——但 SDK 实例已经构造成功，
+      // openFileManager 仍然可用。握手失败只影响是否等得到结论，
+      // 是否独立浏览器交给 resolveStandalone() 用 iframe 事实判断。
+      try {
+        await withTimeout(sdk.ready(), 9_000)
+      } catch {
+        // 保留 sdk：宿主内嵌场景下直接调用页面能力仍然有效
+      }
       return sdk
     } catch {
       // 初始化失败：清空缓存，下次点击可重新探测（例如用户在桌面里重新打开）
