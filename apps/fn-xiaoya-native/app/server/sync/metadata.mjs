@@ -238,59 +238,135 @@ export function writeSyncConfig(input) {
  * 但格式在不同版本间有差异。这里直接抓目录 HTML 并解析出
  * `(文件名, 时间戳, 线上大小)`，失败时明确返回原因。
  */
-export async function fetchScanEntries(mediaBase, paths) {
+export async function fetchScanEntries(mediaBase, paths, onProgress) {
   // 用测速选出的镜像，而不是写死一个域名：镜像可达性差异很大
   const source = await resolveMirror()
   const entries = []
+  const visited = new Set()
+  const queue = paths.map(path => ({ dir: path.replace(/\/+$/, ''), depth: 0 }))
 
-  for (const dir of paths) {
-    const url = new URL(encodeURI(dir) + '/', source).toString()
-    let html
-    try {
-      const response = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; fn-xiaoya-native)' },
-        signal: AbortSignal.timeout(20_000),
-      })
-      if (!response.ok) {
-        return { ok: false, reason: `拉取 ${dir} 失败（HTTP ${response.status}）`, entries }
+  /*
+   * 递归爬目录树。
+   *
+   * 之前只抓一层：用户选「电影」时，该目录下全是分类子目录（4K系列、
+   * 中国、韩国…），解析器把目录行全部跳过，结果是「0 个条目、同步完成」。
+   * 上游 solid.py 是从选中目录开始递归遍历整棵树，这里对齐它的行为。
+   *
+   * 保护：限制目录深度与页面数量，避免异常站点把任务拖死；一旦超限
+   * 明确报错，而不是悄悄少同步。
+   */
+  const MAX_DEPTH = 15
+  const MAX_PAGES = 60_000
+  let pages = 0
+
+  while (queue.length > 0) {
+    const batch = queue.splice(0, 8)
+    const results = await Promise.all(batch.map(item => fetchDirectory(source, item.dir)))
+    for (let index = 0; index < results.length; index += 1) {
+      const result = results[index]
+      const current = batch[index]
+      if (!result.ok) return { ok: false, reason: result.reason, entries }
+      pages += 1
+      if (pages > MAX_PAGES) {
+        return { ok: false, reason: `目录数量超过 ${MAX_PAGES}，请改选更具体的子目录`, entries }
       }
-      html = await response.text()
+      entries.push(...result.files)
+      if (typeof onProgress === 'function' && pages % 100 === 0) {
+        onProgress({ pages, entries: entries.length })
+      }
+      if (current.depth >= MAX_DEPTH) continue
+      for (const sub of result.dirs) {
+        const key = sub.toLowerCase()
+        if (visited.has(key)) continue
+        visited.add(key)
+        queue.push({ dir: sub, depth: current.depth + 1 })
+      }
     }
-    catch (error) {
-      return { ok: false, reason: `拉取 ${dir} 失败：${error.message}`, entries }
-    }
-
-    parseDirectoryListing(html, dir, entries)
   }
 
   return { ok: true, entries, total: entries.length }
 }
 
 /**
- * 从目录页解析文件条目。
+ * 抓取并解析单个目录页。
+ *
+ * @param {string} source 镜像根地址（带结尾 /）
+ * @param {string} dir 相对目录（如 电影/韩国）
+ * @returns {Promise<{ok: boolean, reason?: string, files: object[], dirs: string[]}>} 解析结果
+ */
+async function fetchDirectory(source, dir) {
+  const url = new URL(`${encodeDirPath(dir)}/`, source).toString()
+  let html
+  try {
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; fn-xiaoya-native)' },
+      signal: AbortSignal.timeout(20_000),
+    })
+    if (!response.ok) {
+      return { ok: false, reason: `拉取 ${dir} 失败（HTTP ${response.status}）`, files: [], dirs: [] }
+    }
+    html = await response.text()
+  }
+  catch (error) {
+    return { ok: false, reason: `拉取 ${dir} 失败：${error.message}`, files: [], dirs: [] }
+  }
+  return { ok: true, ...parseDirectoryListing(html, dir) }
+}
+
+/**
+ * 从目录页解析文件与子目录。
  *
  * 小雅站点是 nginx 自动索引，形如：
  *   <a href="x.nfo">x.nfo</a>  18-Nov-2025 10:00  1024
- * 这里用宽松匹配抽取，解析不出的行直接跳过（不因单个文件格式异常中断整次同步）。
+ *   <a href="子目录/">子目录/</a>  18-Nov-2025 10:00  -
+ * 目录行的大小是 `-`，文件名行是字节数；解析不出的行跳过，
+ * 不因单个文件格式异常中断整次同步。
+ *
+ * @param {string} html 目录页
+ * @param {string} dir 当前相对目录
+ * @returns {{files: object[], dirs: string[]}} 文件与子目录
  */
-function parseDirectoryListing(html, dir, out) {
-  // 匹配 <a href="...">...</a> 后面紧跟的时间与大小
-  const rowPattern = /<a\s+href="([^"]+)"[^>]*>[^<]+<\/a>\s*(\d{1,2}-[A-Za-z]{3}-\d{4}\s+\d{2}:\d{2})\s+(\d+)/g
+export function parseDirectoryListing(html, dir) {
+  const files = []
+  const dirs = []
+  const rowPattern = /<a\s+href="([^"]+)"[^>]*>[^<]*<\/a>\s*(\d{1,2}-[A-Za-z]{3}-\d{4}\s+\d{2}:\d{2})\s+(\d+|-)/g
   let match = rowPattern.exec(html)
   while (match !== null) {
     const [, href, timeText, sizeText] = match
-    if (href.startsWith('../') || href.endsWith('/') || href.startsWith('?')) continue
+    if (href.startsWith('../') || href.startsWith('?') || href.startsWith('http')) {
+      match = rowPattern.exec(html)
+      continue
+    }
     const name = decodeURIComponent(href)
-    // 只关心元数据文件，跳过压缩包与列表文件
-    if (/\.(?:mp4|tgz|gz|txt|list)$/i.test(name)) continue
-    out.push({
-      dir,
-      name,
-      remoteSize: Number(sizeText),
-      remoteTime: timeStrToUnix(timeText),
-    })
+    if (href.endsWith('/')) {
+      // 子目录：去掉结尾斜杠后拼相对路径
+      dirs.push(`${dir}/${name.replace(/\/+$/, '')}`)
+    }
+    else if (!/\.(?:mp4|tgz|gz|txt|list)$/i.test(name)) {
+      // 只关心元数据文件，跳过压缩包与列表文件
+      const size = Number(sizeText)
+      if (Number.isFinite(size) && size > 0) {
+        files.push({
+          dir,
+          name,
+          remoteSize: size,
+          remoteTime: timeStrToUnix(timeText),
+        })
+      }
+    }
     match = rowPattern.exec(html)
   }
+  return { files, dirs }
+}
+
+/**
+ * 按段编码相对目录路径。
+ *
+ * @param {string} dir 相对目录
+ * @returns {string} 每段 encodeURIComponent 后的路径
+ */
+function encodeDirPath(dir) {
+  return dir.split('/').filter(Boolean).map(encodeURIComponent).join('/')
 }
 
 /** `18-Nov-2025 10:00` → unix 秒。 */
@@ -350,7 +426,11 @@ export function needsSync(mediaBase, entry, options = {}) {
  */
 export async function syncEntry(mediaBase, entry, config) {
   const source = await resolveMirror()
-  const url = `${source}/${encodeURI(entry.dir)}/${encodeURI(entry.name)}`
+  /*
+   * 按路径段编码：文件名里可能有 #、?、空格，整体 encodeURI 会把 #
+   * 当成 fragment，下载到的就是错误内容。
+   */
+  const url = new URL(`${encodeDirPath(entry.dir)}/${encodeURIComponent(entry.name)}`, source).toString()
   const localPath = localPathOf(mediaBase, entry)
 
   const response = await fetch(url, {

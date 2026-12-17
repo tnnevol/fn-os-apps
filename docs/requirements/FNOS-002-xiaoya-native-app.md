@@ -170,3 +170,4 @@ lastVerified: 2026-12-15
 | 2026-12-16 | 新增 TV Token 扫码授权（115 转存）：按上游 alitoken2 流程取时间戳 → 二维码 → 轮询 openapi.alipan.com → AES 解密 refresh token → 写 myopentoken.txt 与 TV 换取地址 → 重启小雅；记录 open_token_mode.txt，启动时不再把 TV 地址改回公共桥 |
 | 2026-12-16 | TV Token 模式下凭据健康检查改按 alipan-tv-token.pages.dev 探测，避免刚扫好的 TV Token 被判失效 |
 | 2026-12-17 | 移除「扫码获取 Open Token」入口：该功能由 TV Token 扫码完整替代（TV token 同样写入 myopentoken.txt，且带 115 转存所需写权限）。阿里云盘页只保留 Refresh Token 扫码与 TV Token 扫码；状态表去掉「Open Token 换取服务」行，Open Token 行标注（TV） |
+| 2026-12-17 | 修复元数据同步扫描只读一层目录的问题：改为从勾选目录递归遍历（对齐 solid.py），增加扫描进度、空结果判定为失败；同步文件 URL 按路径段编码，避免文件名含 #/? 时下载错误 |

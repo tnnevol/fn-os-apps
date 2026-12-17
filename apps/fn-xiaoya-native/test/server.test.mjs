@@ -962,3 +962,19 @@ test('TV Token 模式：ensureTvTokenEndpoint 不覆盖扫码写入的地址', a
   rmSync(modeFile, { force: true })
   rmSync(urlFile, { force: true })
 })
+
+test('同步扫描：解析目录行与文件行，跳过压缩包', async () => {
+  const { parseDirectoryListing } = await import('../app/server/sync/metadata.mjs')
+  const html = `
+    <a href="../">../</a>
+    <a href="4K%E7%B3%BB%E5%88%97/">4K系列/</a>  03-Dec-2026 23:01  -
+    <a href="movie.nfo">movie.nfo</a>  18-Nov-2025 10:00  1024
+    <a href="movie.strm">movie.strm</a>  18-Nov-2025 10:01  88
+    <a href="all.mp4">all.mp4</a>  18-Nov-2025 10:02  9999
+  `
+  const result = parseDirectoryListing(html, '电影')
+  assert.deepEqual(result.dirs, ['电影/4K系列'])
+  assert.equal(result.files.length, 2)
+  assert.equal(result.files[0].name, 'movie.nfo')
+  assert.equal(result.files[0].remoteSize, 1024)
+})

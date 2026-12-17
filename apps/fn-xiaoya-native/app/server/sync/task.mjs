@@ -146,7 +146,9 @@ export function startSync() {
 /** 同步主流程。 */
 async function runSync(mediaBase, config) {
   try {
-    const scan = await fetchScanEntries(mediaBase, config.paths)
+    const scan = await fetchScanEntries(mediaBase, config.paths, ({ pages, entries: count }) => {
+      writeState({ message: `正在扫描目录：${pages} 个目录，${count} 个文件` })
+    })
     if (!scan.ok) {
       log(`拉取列表失败：${scan.reason}`)
       writeState({ status: 'failed', finishedAt: Date.now(), message: scan.reason })
@@ -155,6 +157,19 @@ async function runSync(mediaBase, config) {
 
     const entries = scan.entries
     log(`共发现 ${entries.length} 个条目`)
+    if (entries.length === 0) {
+      /*
+       * 扫描成功但没有任何文件：多半是选中的目录只有子目录，或镜像
+       * 返回了非预期页面。明确失败，别显示「同步完成」让用户以为已同步。
+       */
+      writeState({
+        status: 'failed',
+        finishedAt: Date.now(),
+        message: `目录「${config.paths.join('、')}」下没有可同步的元数据文件`,
+      })
+      log('扫描结束但没有可同步文件，请确认目录选择')
+      return
+    }
 
     // 先整体判断哪些需要下载：让用户尽早看到「实际工作量」
     const pending = entries.filter(entry => needsSync(mediaBase, entry, { nfo: config.nfo }))
