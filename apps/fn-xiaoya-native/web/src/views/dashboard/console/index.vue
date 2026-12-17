@@ -8,7 +8,6 @@
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue'
   import { useRouter } from 'vue-router'
-  import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
   import {
@@ -21,7 +20,6 @@
     fetchSystemInfo,
     fetchTasks,
     fetchTvConnectorStatus,
-    tvConnectorAction,
     type AlistStatus,
     type CapacityInfo,
     type MetadataPackage,
@@ -48,7 +46,6 @@
   const runningTask = ref<MetadataTask | null>(null)
 
   const tvStatus = ref<TvConnectorStatus | null>(null)
-  const tvActing = ref(false)
 
   const capacity = ref<CapacityInfo | null>(null)
   const capacityLoading = ref(false)
@@ -117,17 +114,6 @@
       tvStatus.value = res.data
     } catch {
       tvStatus.value = null
-    }
-  }
-
-  async function actTv(action: 'start' | 'stop') {
-    tvActing.value = true
-    try {
-      await tvConnectorAction(action)
-      ElMessage.success(action === 'start' ? 'TV 连接器已启动' : 'TV 连接器已停止')
-      await loadTv()
-    } finally {
-      tvActing.value = false
     }
   }
 
@@ -244,15 +230,12 @@
           </div>
           <p class="metric__hint"> 115 转存扫码时会自动启动；不扫码可保持关闭。 </p>
           <ElButton
-            v-if="!tvStatus?.running"
             size="small"
-            type="primary"
-            :loading="tvActing"
-            @click="actTv('start')"
+            :type="tvStatus?.running ? 'default' : 'primary'"
+            @click="go('/service/alist')"
           >
-            启动
+            {{ tvStatus?.running ? '查看服务' : '去启动' }}
           </ElButton>
-          <ElButton v-else size="small" :loading="tvActing" @click="actTv('stop')"> 停止 </ElButton>
         </GlassPanel>
       </ElCol>
 
