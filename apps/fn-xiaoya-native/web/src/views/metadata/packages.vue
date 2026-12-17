@@ -289,7 +289,7 @@
                   :disabled="busy"
                   @command="(cmd: string) => onMore(row, cmd)"
                 >
-                  <ElButton size="small" :disabled="busy" class="packages__more">
+                  <ElButton size="small" text :disabled="busy" class="packages__more">
                     <ElIcon><MoreFilled /></ElIcon>
                   </ElButton>
                   <template #dropdown>
@@ -407,6 +407,9 @@
     }
 
     &__more {
+      width: 24px;
+      height: 24px;
+      padding: 0;
       margin-left: 8px;
     }
 
