@@ -24,7 +24,6 @@ import {
 } from '../docker/manager.mjs'
 import { cancelTask, cleanupArchive, createTask, getTask, listTasks, packagesStatus, packagesStatusWithMeta } from '../tasks/engine.mjs'
 import { create115Qr, createAlipanQr, DEFAULT_QRCODE_APP, poll115Qr, pollAlipanQr, QRCODE_APPS } from '../auth/pan.mjs'
-import { createOpenTokenQr, pollOpenTokenQr } from '../auth/open-token.mjs'
 import { createTvTokenQr, pollTvTokenQr, readOpenTokenMode, TV_TOKEN_ENDPOINT, writeOpenTokenMode } from '../auth/tv-token.mjs'
 import { createFolder as createAliyunFolder, listFolders, resetTokenCache } from '../auth/aliyun-fs.mjs'
 import { checkAllCredentials } from '../auth/health-check.mjs'
@@ -455,18 +454,7 @@ export function registerRoutes(router) {
     return ok(await checkAllCredentials())
   })
 
-  /* ── 阿里云盘：Open Token 扫码 与 目录浏览 ─────────── */
-
-  /** 申请 Open Token 的扫码会话。 */
-  router.post('/api/auth/alipan/open-token/qrcode', async ({ user }) => {
-    requireAdmin(user)
-    return ok(await createOpenTokenQr())
-  })
-
-  /** 轮询扫码状态；成功时后端直接把 Open Token 写入配置。 */
-  router.get('/api/auth/alipan/open-token/qrcode/:id', async ({ params }) => {
-    return ok(await pollOpenTokenQr(params.id))
-  })
+  /* ── 阿里云盘：目录浏览 ─────────────────────────────── */
 
   /** 列出阿里云盘某个目录下的子目录，用于选择转存目录。 */
   router.get('/api/auth/alipan/folders', async ({ query }) => {

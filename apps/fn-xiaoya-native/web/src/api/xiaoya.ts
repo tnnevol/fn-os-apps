@@ -482,35 +482,10 @@ export function probeMirrors() {
 
 /* ── Open Token 扫码 与 阿里云盘目录 ─────────────────── */
 
-/** Open Token 扫码会话。 */
-export interface OpenTokenQr {
-  sessionId: string
-  qrContent: string
-  expiresIn: number
-  /** 官方二维码图片（data URL）；优先展示它，App 扫码才能正确识别 */
-  qrImage?: string
-}
-
-/** 扫码状态。 */
-export interface OpenTokenPoll {
-  status: 'waiting' | 'success' | 'expired'
-  saved?: boolean
-}
-
 /** 阿里云盘目录项。 */
 export interface AliyunFolder {
   id: string
   name: string
-}
-
-export function createOpenTokenQr() {
-  return request.post<ApiEnvelope<OpenTokenQr>>({ url: '/api/auth/alipan/open-token/qrcode' })
-}
-
-export function pollOpenTokenQr(sessionId: string) {
-  return request.get<ApiEnvelope<OpenTokenPoll>>({
-    url: `/api/auth/alipan/open-token/qrcode/${sessionId}`
-  })
 }
 
 /** TV Token 扫码会话（115 转存专用）。 */

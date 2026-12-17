@@ -20,7 +20,6 @@
   import {
     create115Qr,
     createAlipanQr,
-    createOpenTokenQr,
     createTvTokenQr,
     fetch115Apps,
     fetchConfig,
@@ -28,7 +27,6 @@
     fetchCredentialHealth,
     poll115Qr,
     pollAlipanQr,
-    pollOpenTokenQr,
     pollTvTokenQr,
     saveConfig,
     type AllCredentialsHealth,
@@ -109,16 +107,15 @@
       healthKey: 'refreshToken'
     },
     {
-      ...secretRow('openToken', 'Open Token', '必须 280 或 335 位；需单独扫码获取 Open 授权', true),
+      // Open Token 现在由右侧 TV Token 扫码写入；保留手工粘贴入口作为兜底
+      ...secretRow(
+        'openToken',
+        'Open Token（TV）',
+        '由 TV Token 扫码自动写入；仅在已有现成 token 时手工粘贴',
+        true
+      ),
       healthKey: 'openToken'
     },
-    plainRow(
-      'opentokenUrl',
-      'Open Token 换取服务',
-      // 说明「什么时候需要改」比「这个字段是什么」有用：
-      // 绝大多数用户不用动它，扫码时会自动填好
-      '扫码时自动填入，一般不用改。只有自建换取服务时才需要替换；留空会报 invalid client_id'
-    ),
     plainRow('transferFolderId', '转存目录 ID', '必须 40 位；阿里云盘资源库中转存目录的 folder id')
   ])
 
@@ -192,20 +189,6 @@
     done: false
   })
 
-  /** TV Token 扫码（115 转存）状态。 */
-  const tv = reactive({
-    dialog: false,
-    qr: '' as string,
-    sessionId: '',
-    status: 'waiting',
-    message: '',
-    loading: false,
-    polling: false,
-    done: false
-  })
-
-  const tvStatusText = computed(() => tv.message || STATUS_TEXT[tv.status] || tv.status)
-
   const STATUS_TEXT: Record<string, string> = {
     waiting: '等待扫码',
     scanned: '已扫码，请在手机上确认',
@@ -218,14 +201,6 @@
   const aliStatusText = computed(() => STATUS_TEXT[ali.status] ?? ali.status)
   const panStatusText = computed(() => STATUS_TEXT[pan.status] ?? pan.status)
 
-  /* ── Open Token 扫码 ─────────────────────────────────── */
-
-  /**
-   * Open Token 扫码状态机。
-   *
-   * 与 Refresh Token 的扫码分开：那是 Web 端登录，这是开放平台 OAuth，
-   * 两步拿到的凭据用途完全不同，混在一起会让人以为扫一次就够了。
-   */
   /** 转存目录选择对话框 */
   const folderVisible = ref(false)
 
@@ -256,82 +231,65 @@
     }
   }
 
-  const openToken = reactive({
-    /** 官方二维码图片（data URL），优先展示 */
-    qrImage: '',
-    /** 回退用：取不到官方图片时自行编码 */
-    qr: null as string | null,
+  /**
+   * TV Token 扫码状态。
+   *
+   * 这是 Open Token 的唯一来源：普通桥 token 写入 myopentoken.txt 后，
+   * AliyundriveShare2Pan115 会判为 AccessTokenInvalid；TV 端 token
+   * 带写权限，同时满足普通挂载与 115 转存。
+   */
+  const tv = reactive({
+    qr: '' as string,
     sessionId: '',
-    polling: false,
+    status: 'waiting',
+    message: '',
     loading: false,
-    status: 'idle' as 'idle' | 'waiting' | 'success' | 'expired'
+    polling: false,
+    done: false
   })
 
-  const openTokenStatusText = computed(() => {
-    switch (openToken.status) {
-      case 'waiting':
-        return '等待扫码…'
-      case 'success':
-        return '获取成功，已写入配置'
-      case 'expired':
-        return '二维码已过期，请重新生成'
-      default:
-        return '用阿里云盘 App 扫码'
-    }
-  })
+  const tvStatusText = computed(() => tv.message || STATUS_TEXT[tv.status] || tv.status)
 
-  /** 生成 Open Token 二维码。 */
-  async function startOpenToken() {
-    openToken.loading = true
+  /** 生成 TV Token 二维码。 */
+  async function startTv() {
+    tv.loading = true
+    tv.done = false
+    tv.status = 'waiting'
+    tv.message = ''
     try {
-      const res = await createOpenTokenQr()
-      openToken.qrImage = res.data.qrImage ?? ''
-      openToken.qr = res.data.qrContent
-      openToken.sessionId = res.data.sessionId
-      openToken.status = 'waiting'
-      void pollOpenToken()
-    } catch {
-      // 错误提示由 HTTP 层统一弹出，这里只收尾
+      const res = await createTvTokenQr()
+      tv.qr = res.data.qrContent
+      tv.sessionId = res.data.sessionId
+    } catch (error) {
+      tv.message = error instanceof Error ? error.message : String(error)
     } finally {
-      openToken.loading = false
+      tv.loading = false
     }
   }
 
-  /** 轮询扫码结果；成功后配置已由服务端写好，这里只需刷新展示。 */
-  async function pollOpenToken() {
-    if (openToken.sessionId === '' || openToken.polling) return
-    openToken.polling = true
+  /** 轮询扫码结果；成功后服务端已写入 token 并重启容器。 */
+  async function pollTv() {
+    if (tv.sessionId === '' || tv.done || tv.polling) return
+    tv.polling = true
     try {
-      // 最多轮询 60 次 × 3 秒 ≈ 3 分钟，与二维码有效期匹配
-      for (let i = 0; i < 60; i++) {
-        const res = await pollOpenTokenQr(openToken.sessionId)
-        const status = res.data.status
-        if (status === 'success') {
-          openToken.status = 'success'
-          ElMessage.success('Open Token 已自动写入配置')
-          await loadConfig()
-          return
-        }
-        if (status === 'expired') {
-          openToken.status = 'expired'
-          return
-        }
-        await new Promise((resolve) => setTimeout(resolve, 3000))
+      const res = await pollTvTokenQr(tv.sessionId)
+      tv.status = res.data.status
+      tv.message = res.data.message
+      if (res.data.status === 'success') {
+        tv.done = true
+        tv.sessionId = ''
+        ElMessage.success('TV Token 已写入，小雅正在重启')
+        await loadConfig()
+        setTimeout(() => void loadHealth(), 20_000)
       }
-      openToken.status = 'expired'
+      if (res.data.status === 'expired' || res.data.status === 'cancelled') {
+        tv.sessionId = ''
+      }
     } catch {
-      // 错误提示由 HTTP 层统一弹出，这里只收尾
+      // 错误提示由 HTTP 层统一弹出
     } finally {
-      openToken.polling = false
+      tv.polling = false
     }
-  }
-
-  /** 重置，允许重新生成。 */
-  function resetOpenToken() {
-    openToken.qrImage = ''
-    openToken.qr = null
-    openToken.sessionId = ''
-    openToken.status = 'idle'
   }
 
   async function loadConfig() {
@@ -480,69 +438,6 @@
     return row.healthKey ? health.value?.[row.healthKey] : undefined
   }
 
-  /* ── TV Token 扫码 ─────────────────────────────────── */
-
-  /**
-   * 打开 TV Token 扫码对话框并生成二维码。
-   *
-   * 与普通 Open Token 的区别：TV 端 token 带写权限，115 转存
-   * （AliyundriveShare2Pan115）必须用它；普通桥 token 会在容器启动时
-   * 报 AccessTokenInvalid。
-   */
-  async function openTvDialog() {
-    tv.dialog = true
-    await startTv()
-  }
-
-  async function startTv() {
-    tv.loading = true
-    tv.done = false
-    tv.status = 'waiting'
-    tv.message = ''
-    try {
-      const res = await createTvTokenQr()
-      tv.qr = res.data.qrContent
-      tv.sessionId = res.data.sessionId
-    } catch (error) {
-      tv.message = error instanceof Error ? error.message : String(error)
-    } finally {
-      tv.loading = false
-    }
-  }
-
-  async function pollTv() {
-    if (tv.sessionId === '' || tv.done || tv.polling) return
-    tv.polling = true
-    try {
-      const res = await pollTvTokenQr(tv.sessionId)
-      tv.status = res.data.status
-      tv.message = res.data.message
-      if (res.data.status === 'success') {
-        tv.done = true
-        tv.sessionId = ''
-        ElMessage.success('TV Token 已写入，小雅正在重启')
-        await loadConfig()
-        setTimeout(() => void loadHealth(), 20_000)
-      }
-      if (res.data.status === 'expired' || res.data.status === 'cancelled') {
-        tv.sessionId = ''
-      }
-    } catch {
-      // 错误提示由 HTTP 层统一弹出
-    } finally {
-      tv.polling = false
-    }
-  }
-
-  function closeTv() {
-    tv.dialog = false
-    tv.sessionId = ''
-    tv.qr = ''
-    tv.done = false
-    tv.status = 'waiting'
-    tv.message = ''
-  }
-
   /* ── 轮询 ───────────────────────────────────────────── */
 
   // 扫码确认是异步的（用户可能过一会儿才在手机上点确认），
@@ -630,27 +525,20 @@
         </ElCol>
 
         <!--
-          Open Token 与 Refresh Token 是两套独立授权，但操作方式一样，
-          并排放比上下两张卡更容易理解「这是同一件事的两种凭据」。
+          TV Token 与 Refresh Token 是两套独立授权：左边是网页端登录凭据，
+          这里是开放平台写权限。普通桥的 Open Token 会被 115 转存驱动拒绝，
+          所以 Open Token 只能从 TV 端扫码获取。
         -->
         <ElCol :xs="24" :md="7">
           <div class="pan__scan">
-            <template v-if="openToken.qrImage !== '' || openToken.qr !== null">
-              <img
-                v-if="openToken.qrImage !== ''"
-                :src="openToken.qrImage"
-                alt="Open Token 授权二维码"
-                class="pan__qr-image"
-              />
-              <QrCanvas v-else :content="openToken.qr ?? ''" :size="160" />
+            <template v-if="tv.qr !== ''">
+              <QrCanvas :content="tv.qr" :size="160" />
               <p class="pan__state">
-                {{ openTokenStatusText }}
+                {{ tvStatusText }}
               </p>
               <div class="pan__actions">
-                <ElButton size="small" :loading="openToken.polling" @click="pollOpenToken">
-                  刷新
-                </ElButton>
-                <ElButton size="small" text @click="resetOpenToken"> 重新生成 </ElButton>
+                <ElButton size="small" :loading="tv.polling" @click="pollTv"> 刷新 </ElButton>
+                <ElButton size="small" text @click="startTv"> 重新生成 </ElButton>
               </div>
             </template>
             <template v-else>
@@ -658,19 +546,12 @@
                 <ElIcon :size="24">
                   <Key />
                 </ElIcon>
-                <p>扫码获取 Open Token</p>
+                <p>TV Token 扫码（115 转存）</p>
               </div>
-              <ElButton type="primary" :loading="openToken.loading" @click="startOpenToken">
+              <ElButton type="primary" :loading="tv.loading" @click="startTv">
                 生成二维码
               </ElButton>
             </template>
-            <!--
-              115 转存（阿里云盘2）要的是 TV 端 token：普通 Open Token
-              能刷新但会被 AliyundriveShare2Pan115 判为无效。
-            -->
-            <ElButton size="small" text type="primary" class="pan__tv-link" @click="openTvDialog">
-              TV Token 扫码（115 转存）
-            </ElButton>
             <ElTag v-if="openTokenMode === 'tv'" size="small" type="success" class="pan__tv-mode">
               当前为 TV Token
             </ElTag>
@@ -893,37 +774,6 @@
         整段。
       </p>
     </GlassPanel>
-
-    <!-- TV Token 扫码：独立弹框，避免把两张二维码并排放在同一列里 -->
-    <ElDialog
-      v-model="tv.dialog"
-      title="TV Token 扫码（115 转存）"
-      width="420px"
-      append-to-body
-      @close="closeTv"
-    >
-      <div class="pan__tv">
-        <template v-if="tv.qr !== ''">
-          <QrCanvas :content="tv.qr" :size="200" />
-          <p class="pan__state">
-            {{ tvStatusText }}
-          </p>
-          <div class="pan__actions">
-            <ElButton size="small" :loading="tv.polling" @click="pollTv"> 刷新 </ElButton>
-            <ElButton size="small" text @click="startTv"> 重新生成 </ElButton>
-          </div>
-        </template>
-        <template v-else>
-          <p class="pan__state">
-            {{ tv.loading ? '正在生成二维码…' : tvStatusText }}
-          </p>
-          <ElButton type="primary" :loading="tv.loading" @click="startTv"> 生成二维码 </ElButton>
-        </template>
-        <p class="pan__hint">
-          用阿里云盘 App 扫码。成功后会自动写入 TV Token 并重启小雅，115 转存即恢复。
-        </p>
-      </div>
-    </ElDialog>
   </div>
 </template>
 
@@ -1026,10 +876,6 @@
 
     &__actions--left {
       justify-content: flex-start;
-      margin-top: 12px;
-    }
-
-    &__tv-link {
       margin-top: 12px;
     }
 
