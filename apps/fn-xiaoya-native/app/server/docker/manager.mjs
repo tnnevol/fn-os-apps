@@ -174,13 +174,15 @@ export async function tvConnectorStatus() {
   const result = await runDocker([
     'ps', '-a',
     '--filter', `name=^/${TV_TOKEN_CONTAINER}$`,
-    '--format', '{{.Status}}',
+    '--format', '{{.Status}}\t{{.Ports}}',
   ])
-  const statusText = result.code === 0 ? result.stdout.trim() : ''
+  const raw = result.code === 0 ? result.stdout.trim() : ''
+  const [statusText = '', portText = ''] = raw.split('\t')
   return {
-    exists: statusText !== '',
+    exists: raw !== '',
     running: /^Up /i.test(statusText),
     statusText,
+    ports: portText === '' ? [] : portText.split(',').map(item => item.trim()).filter(Boolean),
     image: TV_TOKEN_IMAGE,
     /** TV Token 模式下连接器是刷新链路的必需组件，不应单独停止 */
     required: isTvConnectorRequired(),
@@ -692,6 +694,117 @@ export async function probeDocker() {
   }
   catch (error) {
     return { available: false, reason: error instanceof AppError ? error.message : String(error) }
+  }
+}
+
+/**
+ * 检测所选镜像是否有新版本。
+ *
+ * 本地镜像的 RepoDigests 与远端 manifest 的 digest 对比；Docker Hub
+ * 不可达时返回 checked=false，由前端禁用「更新」并说明原因，绝不把
+ * 「没查到」说成「有新版本」。
+ *
+ * @returns {Promise<{checked: boolean, updateAvailable: boolean, image: string, localDigest: string|null, remoteDigest: string|null, reason: string}>} 检测结果
+ */
+export async function checkAlistImageUpdate() {
+  const image = readAlistImage()
+  try {
+    return await checkAlistImageUpdateInner(image)
+  }
+  catch (error) {
+    return {
+      checked: false,
+      updateAvailable: false,
+      image,
+      localDigest: null,
+      remoteDigest: null,
+      reason: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+/**
+ * 镜像更新检测的实际流程；异常由外层统一转成 checked=false。
+ *
+ * @param {string} image 镜像名
+ * @returns {Promise<object>} 检测结果
+ */
+async function checkAlistImageUpdateInner(image) {
+  const localInspect = await runDocker(['image', 'inspect', image], { timeoutMs: 4_000 })
+  if (localInspect.code !== 0) {
+    // 本地没有镜像：首次启动会拉取，视为需要更新
+    return {
+      checked: true,
+      updateAvailable: true,
+      image,
+      localDigest: null,
+      remoteDigest: null,
+      reason: '本地尚未拉取镜像',
+    }
+  }
+
+  let localDigest = null
+  try {
+    const parsed = JSON.parse(localInspect.stdout)
+    const digests = Array.isArray(parsed?.[0]?.RepoDigests) ? parsed[0].RepoDigests : []
+    localDigest = digests.find(item => typeof item === 'string' && item.includes('@sha256:'))?.split('@')[1] ?? null
+  }
+  catch {
+    localDigest = null
+  }
+
+  let manifest
+  try {
+    manifest = await runDocker(['manifest', 'inspect', '--verbose', image], { timeoutMs: 5_000 })
+  }
+  catch (error) {
+    // 仓库不可达时保留本地 digest，只把原因告诉前端
+    return {
+      checked: false,
+      updateAvailable: false,
+      image,
+      localDigest,
+      remoteDigest: null,
+      reason: error instanceof Error ? error.message : String(error),
+    }
+  }
+  if (manifest.code !== 0) {
+    return {
+      checked: false,
+      updateAvailable: false,
+      image,
+      localDigest,
+      remoteDigest: null,
+      reason: firstLine(manifest.stderr) || '无法连接镜像仓库',
+    }
+  }
+
+  let remoteDigest = null
+  try {
+    const parsed = JSON.parse(manifest.stdout)
+    remoteDigest = parsed?.Descriptor?.digest ?? parsed?.[0]?.Descriptor?.digest ?? null
+  }
+  catch {
+    remoteDigest = null
+  }
+  if (remoteDigest === null) {
+    return {
+      checked: false,
+      updateAvailable: false,
+      image,
+      localDigest,
+      remoteDigest: null,
+      reason: '镜像仓库没有返回 digest',
+    }
+  }
+
+  return {
+    checked: true,
+    updateAvailable: localDigest !== remoteDigest,
+    image,
+    localDigest,
+    remoteDigest,
+    reason: '',
   }
 }
 

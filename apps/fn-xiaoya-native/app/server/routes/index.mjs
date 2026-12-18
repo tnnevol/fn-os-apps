@@ -21,6 +21,7 @@ import {
   tvConnectorAction,
   tvConnectorStatus,
   alistStatus,
+  checkAlistImageUpdate,
   applyTvTokenConnector,
   probeDocker,
   readAlistImage,
@@ -466,6 +467,9 @@ export function registerRoutes(router) {
   router.get('/api/events/tasks/:id', async ctx => taskDetailSse(ctx, ctx.params.id))
 
   router.get('/api/alist/image', async () => ok({ image: readAlistImage() }))
+
+  /** 检测当前镜像是否有新版本（更新按钮据此启用）。 */
+  router.get('/api/alist/image/check', async () => ok(await checkAlistImageUpdate()))
 
   router.put('/api/alist/image', async ({ user, body }) => {
     requireAdmin(user)

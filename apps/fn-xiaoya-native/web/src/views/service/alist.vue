@@ -9,16 +9,18 @@
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue'
   import { ElMessage } from 'element-plus'
-  import GlassPanel from '@/components/glass/GlassPanel.vue'
+  import ContainerStatusCard from '@/components/container/ContainerStatusCard.vue'
   import { loadAll } from '@/utils/loadAll'
   import {
     alistAction,
     fetchAddresses,
     fetchAlistImage,
     fetchAlistStatus,
+    checkAlistImageUpdate,
     fetchTvConnectorStatus,
     tvConnectorAction,
     type AddressInfo,
+    type AlistImageCheck,
     type AlistStatus,
     type TvConnectorStatus
   } from '@/api/xiaoya'
@@ -77,6 +79,8 @@
 
   const image = ref('')
   const loading = ref(false)
+  const imageCheck = ref<AlistImageCheck | null>(null)
+  const checkingImage = ref(false)
   const acting = ref(false)
 
   /** 拉取小雅容器状态与镜像版本。 */
@@ -90,6 +94,29 @@
       loading.value = false
     }
   }
+
+  /** 检测是否有新镜像；首次进入页面做一次。 */
+  async function checkImage() {
+    checkingImage.value = true
+    try {
+      const res = await checkAlistImageUpdate()
+      imageCheck.value = res.data
+    } catch {
+      imageCheck.value = null
+    } finally {
+      checkingImage.value = false
+    }
+  }
+
+  /** 「更新」是否可用：必须确认存在新版本。 */
+  const updateAvailable = computed(() => imageCheck.value?.updateAvailable === true)
+  /** 更新按钮禁用原因，作为悬浮提示。 */
+  const updateHint = computed(() => {
+    if (imageCheck.value === null) return '正在检测镜像版本'
+    if (!imageCheck.value.checked) return imageCheck.value.reason || '无法检测镜像版本'
+    if (!imageCheck.value.updateAvailable) return '当前已是最新镜像'
+    return '发现新镜像，点击更新'
+  })
 
   /** 读取 TV 连接器状态。 */
   async function loadTv() {
@@ -118,10 +145,24 @@
       const res = await alistAction(action)
       ElMessage.success(res.data.message)
       await load()
+      if (action === 'update') await checkImage()
     } finally {
       acting.value = false
     }
   }
+
+  /** TV 连接器状态映射到通用容器卡片。 */
+  const tvCardStatus = computed(() =>
+    tvStatus.value === null
+      ? null
+      : {
+          exists: tvStatus.value.exists,
+          running: tvStatus.value.running,
+          statusText: tvStatus.value.statusText,
+          image: tvStatus.value.image,
+          ports: tvStatus.value.ports ?? []
+        }
+  )
 
   onMounted(async () => {
     await load()
@@ -133,35 +174,18 @@
       addresses.value = null
     }
     void loadTv()
+    void checkImage()
   })
 </script>
 
 <template>
   <div class="alist">
-    <GlassPanel title="运行状态">
+    <ContainerStatusCard title="运行状态" :status="status" :image="image">
       <template #header>
         <ElButton size="small" :loading="loading" @click="load()"> 刷新 </ElButton>
       </template>
 
-      <ElDescriptions :column="2" size="small" border>
-        <ElDescriptionsItem label="状态">
-          <ElTag :type="status?.running ? 'success' : 'info'" effect="light" size="small">
-            {{ status?.running ? '运行中' : status?.exists ? '已停止' : '未创建' }}
-          </ElTag>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="镜像">
-          {{ status?.image || image || '—' }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="详细状态">
-          {{ status?.statusText || '—' }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="端口">
-          <span v-if="status?.ports?.length">{{ status.ports.join('，') }}</span>
-          <span v-else>—</span>
-        </ElDescriptionsItem>
-      </ElDescriptions>
-
-      <div class="alist__actions">
+      <template #actions>
         <ElButton
           type="primary"
           :loading="acting"
@@ -173,12 +197,6 @@
         <ElButton :loading="acting" :disabled="!status?.running" @click="act('stop')">
           停止
         </ElButton>
-        <!--
-          打开入口紧跟「停止」：它和启停一样是"对当前容器做的事"，
-          放在最右侧、又需要先看状态，反而不连贯。
-          不再写 http://NAS地址:5678 这类占位文本：地址可推导，
-          走统一网关后也不该让用户去拼端口。
-        -->
         <ElDropdown
           split-button
           type="primary"
@@ -195,78 +213,58 @@
             </ElDropdownMenu>
           </template>
         </ElDropdown>
-        <!--
-          重启需要已有容器：未创建时点击只会拿到 Docker 的
-          「No such container」错误。与「停止」「打开」保持一致地禁用，
-          避免用户点一个注定失败的按钮。
-        -->
         <ElButton :loading="acting" :disabled="!status?.exists" @click="act('restart')">
           重启
         </ElButton>
-        <ElButton :loading="acting" @click="act('update')"> 更新 </ElButton>
-        <span class="alist__open-hint">{{ openHint }}</span>
-      </div>
-    </GlassPanel>
-
-    <GlassPanel title="TV 连接器">
-      <div class="alist__tv">
-        <div>
-          <p class="alist__tv-state">
-            <ElTag :type="tvStatus?.running ? 'success' : 'info'" effect="light" size="small">
-              {{ tvStatus?.running ? '运行中' : '未启动' }}
-            </ElTag>
-            <span class="alist__tv-text">{{ tvStatus?.statusText || '未创建' }}</span>
-          </p>
-        </div>
-        <div class="alist__actions">
-          <ElButton
-            v-if="!tvStatus?.running"
-            size="small"
-            type="primary"
-            :loading="tvActing"
-            @click="actTv('start')"
-          >
-            启动
-          </ElButton>
-          <template v-else>
-            <ElButton size="small" :loading="tvActing" @click="actTv('restart')"> 重启 </ElButton>
+        <ElTooltip :content="updateHint" placement="top">
+          <span>
             <ElButton
-              v-if="!tvStatus?.required"
-              size="small"
-              :loading="tvActing"
-              @click="actTv('stop')"
+              :loading="acting || checkingImage"
+              :disabled="!updateAvailable"
+              :title="updateHint"
+              @click="act('update')"
             >
-              停止
+              更新
             </ElButton>
-          </template>
-        </div>
-      </div>
-    </GlassPanel>
+          </span>
+        </ElTooltip>
+        <span class="alist__open-hint">{{ openHint }}</span>
+      </template>
+    </ContainerStatusCard>
+
+    <ContainerStatusCard title="TV 连接器" :status="tvCardStatus" :image="tvStatus?.image">
+      <template #header>
+        <ElButton size="small" :loading="tvActing" @click="loadTv"> 刷新 </ElButton>
+      </template>
+
+      <template #actions>
+        <ElButton
+          v-if="!tvStatus?.running"
+          size="small"
+          type="primary"
+          :loading="tvActing"
+          @click="actTv('start')"
+        >
+          启动
+        </ElButton>
+        <template v-else>
+          <ElButton size="small" :loading="tvActing" @click="actTv('restart')"> 重启 </ElButton>
+          <ElButton
+            v-if="!tvStatus?.required"
+            size="small"
+            :loading="tvActing"
+            @click="actTv('stop')"
+          >
+            停止
+          </ElButton>
+        </template>
+      </template>
+    </ContainerStatusCard>
   </div>
 </template>
 
 <style lang="scss" scoped>
   .alist {
-    &__tv {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    &__tv-state {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      margin: 0;
-    }
-
-    &__tv-text {
-      font-size: 12px;
-      color: var(--el-text-color-secondary);
-    }
-
     // 卡片间统一 20px 间距：由容器控制，不依赖 GlassPanel 的相邻兄弟选择器
     display: flex;
     flex-direction: column;

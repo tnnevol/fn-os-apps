@@ -191,6 +191,20 @@ export function saveConfig(payload: {
 
 /* ── 小雅容器 ─────────────────────────────────────────── */
 
+/** 镜像更新检测结果。 */
+export interface AlistImageCheck {
+  checked: boolean
+  updateAvailable: boolean
+  image: string
+  localDigest: string | null
+  remoteDigest: string | null
+  reason: string
+}
+
+export function checkAlistImageUpdate() {
+  return request.get<ApiEnvelope<AlistImageCheck>>({ url: '/api/alist/image/check' })
+}
+
 export function fetchAlistStatus() {
   return request.get<ApiEnvelope<AlistStatus>>({ url: '/api/alist/status' })
 }
@@ -577,6 +591,8 @@ export interface TvConnectorStatus {
   running: boolean
   statusText: string
   image: string
+  /** 容器端口（详细状态里展示） */
+  ports?: string[]
   /** TV Token 模式下为 true，连接器不能单独停止 */
   required?: boolean
 }
