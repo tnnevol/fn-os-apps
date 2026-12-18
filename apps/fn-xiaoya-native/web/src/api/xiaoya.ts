@@ -89,6 +89,22 @@ export interface MetadataTask {
   logs?: string[]
   logCount?: number
   logCursor?: number
+  /** 小雅中的文件路径，如 /元数据/all.mp4 */
+  remotePath?: string
+  /** 宿主机下载目录 */
+  downloadDir?: string
+  /** 压缩包绝对路径 */
+  archivePath?: string
+  /** 远端提供的哈希 */
+  remoteHash?: { sha1: string | null; md5: string | null } | null
+  /** 下载完成后的校验结果 */
+  verify?: {
+    algorithm: string
+    expected: string | null
+    actual: string
+    ok: boolean | null
+    message: string
+  } | null
 }
 
 /** 容量信息。 */

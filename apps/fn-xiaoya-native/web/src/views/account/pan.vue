@@ -553,15 +553,6 @@
       统一说明放这里，避免每张卡都重复一遍「双击可编辑」。
       四个网盘面板的操作方式完全一样，逐卡提示只是噪音。
     -->
-    <ElAlert
-      type="info"
-      show-icon
-      :closable="false"
-      title="两种填写方式"
-      description="扫码可自动写入；已有凭据时双击表格里的值直接改。过期只需重新扫码或重填，平台不会因扫码失效。"
-      class="pan__intro"
-    />
-
     <GlassPanel title="阿里云盘">
       <!-- 状态表格要放 40 位的转存目录 ID 和行内「选择」按钮，
            三列等分（各 8）时表格最小宽度 330px 会超出 268px 的列宽被裁剪，
@@ -787,10 +778,7 @@
       与上面「扫码即写入」的两家刻意分开呈现：如果混在同一个扫码卡片里，
       用户会一直等二维码，而这两项永远不会有二维码可扫。
     -->
-    <GlassPanel
-      title="夸克 / UC 网盘"
-      description="这两个网盘没有扫码授权接口，需要从浏览器复制 Cookie 后粘贴保存。"
-    >
+    <GlassPanel title="夸克 / UC 网盘">
       <ElRow :gutter="24">
         <ElCol :xs="24" :md="12">
           <h4 class="pan__label"> 夸克网盘 </h4>

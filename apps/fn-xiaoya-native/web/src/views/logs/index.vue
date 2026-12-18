@@ -278,10 +278,7 @@
 
 <template>
   <div ref="rootEl" class="app-log" :style="{ height: pageHeight }">
-    <GlassPanel
-      title="应用日志"
-      :description="`应用日志 + 小雅服务 + TV 连接器；应用日志文件：${path || '应用数据目录 / server.log'}`"
-    >
+    <GlassPanel title="应用日志">
       <template #header>
         <div class="app-log__header">
           <ElButton size="small" :loading="loading" @click="load"> 刷新 </ElButton>

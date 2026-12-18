@@ -122,22 +122,6 @@
     }
   })
 
-  /** 当前调度的可读描述，同时充当提示文案。 */
-  const scheduleAdvice = computed(() => {
-    const pad = (n: number) => String(n).padStart(2, '0')
-    const time = `${pad(schedule.value.hour)}:${pad(schedule.value.minute)}`
-    if (schedule.value.mode === 'off') {
-      return '不启用定时，只能手动点「立即同步」。应用停止运行期间不会补跑。'
-    }
-    if (schedule.value.mode === 'daily')
-      return `每天 ${time} 自动同步一次。应用停止运行期间不会补跑。`
-    if (schedule.value.mode === 'weekly') {
-      return `每${WEEK_NAMES[schedule.value.day] ?? ''} ${time} 自动同步一次。`
-    }
-    const day = schedule.value.day
-    const warn = day > 28 ? '（部分月份没有该日期，那些月份将跳过）' : ''
-    return `每月 ${day} 日 ${time} 自动同步一次${warn}。`
-  })
   const state = ref<SyncState>({
     status: 'idle',
     startedAt: null,
@@ -532,14 +516,12 @@
 
 <template>
   <div class="sync">
-    <GlassPanel title="同步设置" description="从小雅元数据站按文件增量同步，只更新有变化的文件。">
+    <GlassPanel title="同步设置">
       <ElForm label-width="150px" label-position="left">
         <ElFormItem label="启用同步">
           <!-- 没有元数据目录时同步无处写入，允许开启只会让定时任务每轮静默失败 -->
           <ElSwitch v-model="form.enabled" :disabled="!mediaDirReady" />
-          <span class="sync__hint">
-            {{ mediaDirReady ? '关闭后手动与定时同步都不执行。' : '需先授权元数据目录才能开启。' }}
-          </span>
+          <span v-if="!mediaDirReady" class="sync__hint">需先授权元数据目录才能开启。</span>
           <!-- 未配置时直接给入口，不让用户自己去翻菜单 -->
           <ElButton
             v-if="!mediaDirReady"
@@ -589,11 +571,6 @@
                 当前镜像：<code>{{ mirrorInfo }}</code>
               </span>
             </div>
-
-            <p class="sync__hint sync__hint--block">
-              目录树由 NAS 从最快的镜像代理抓取。可展开到子目录后勾选以减少同步量；
-              首次建议先只勾一个目录试跑一次。
-            </p>
           </div>
         </ElFormItem>
 
@@ -609,28 +586,16 @@
               placeholder="替换成的地址，例如 https://pan.example.com/d/xiaoya"
             />
           </div>
-          <p class="sync__hint sync__hint--block">
-            两项都填写才会替换；留空则按线上原文写入。替换后文件大小会变， 应用用
-            <code>文件名.线上大小.meta</code> 标记同步状态，不会因此重复下载。
-          </p>
         </ElFormItem>
 
         <ElFormItem label="同时更新 nfo">
           <ElSwitch v-model="form.nfo" />
-          <span class="sync__hint">关闭后只同步 strm 与图片。</span>
         </ElFormItem>
 
         <ElFormItem label="并发数">
           <ElInputNumber v-model="form.count" :min="limits.min" :max="limits.max" />
-          <span class="sync__hint"> 同时下载的文件数，压力大就调小。 </span>
-          <p v-if="capacity" class="sync__hint sync__hint--block">
-            <!--
-              16 是「这台设备适合用多少」的推荐值，不是上限：
-              上游脚本按网盘类型给 2/4/6 线程，本身没有上限概念，
-              这里也不该把推荐值说成封顶。
-            -->
-            推荐 <strong>{{ capacity.recommended }}</strong>（{{ capacity.reason }}）。
-            这是按设备性能算出的建议值，不是上限，可自行调高至 {{ limits.max }}。
+          <span v-if="capacity" class="sync__hint">
+            推荐 <strong>{{ capacity.recommended }}</strong>
             <ElButton
               v-if="form.count !== capacity.recommended"
               link
@@ -639,7 +604,7 @@
             >
               用推荐值
             </ElButton>
-          </p>
+          </span>
         </ElFormItem>
 
         <ElFormItem label="定时执行">
@@ -684,9 +649,6 @@
               />
             </template>
           </div>
-          <p class="sync__hint sync__hint--block">
-            {{ scheduleAdvice }}
-          </p>
         </ElFormItem>
 
         <ElFormItem>
@@ -696,7 +658,7 @@
       </ElForm>
     </GlassPanel>
 
-    <GlassPanel title="同步状态" description="进度与最近一次结果">
+    <GlassPanel title="同步状态">
       <template #header>
         <ElButton size="small" :loading="loading" @click="loadState"> 刷新 </ElButton>
       </template>

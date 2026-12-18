@@ -293,7 +293,7 @@
       <p v-else class="metric__hint"> 无法读取容量：{{ capacity?.reason ?? '未知原因' }} </p>
     </GlassPanel>
 
-    <GlassPanel title="运行信息" description="用于排查问题，这些目录由应用管理">
+    <GlassPanel title="运行信息">
       <ElDescriptions :column="1" size="small" border>
         <ElDescriptionsItem label="应用版本">
           {{ info?.version ?? '—' }}
@@ -318,10 +318,7 @@
       </ElDescriptions>
     </GlassPanel>
 
-    <GlassPanel
-      title="元数据包"
-      description="本地已下载与已解压状态，进入「元数据」页可执行下载与解压"
-    >
+    <GlassPanel title="元数据包">
       <ElTable :data="packages" size="small" max-height="360" :show-overflow-tooltip="true">
         <ElTableColumn prop="label" label="元数据包" min-width="140" />
         <ElTableColumn prop="name" label="文件" min-width="130" />

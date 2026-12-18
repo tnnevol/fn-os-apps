@@ -95,7 +95,7 @@
 
 <template>
   <div class="access">
-    <GlassPanel title="强制登录" description="开启后访问需要密码，用户名固定 dav。公网暴露必须开。">
+    <GlassPanel title="强制登录">
       <ElForm label-width="140px" label-position="left">
         <ElFormItem label="强制登录">
           <ElSwitch v-model="switches.forceLogin" @change="saveSwitch('forceLogin')" />
@@ -122,10 +122,7 @@
       </ElForm>
     </GlassPanel>
 
-    <GlassPanel
-      title="115 回收站密码"
-      description="115 Cleaner 清理回收站时使用，与网盘登录密码不同。"
-    >
+    <GlassPanel title="115 回收站密码">
       <ElForm label-width="140px" label-position="left">
         <ElFormItem label="回收站密码">
           <ElInput
@@ -147,7 +144,7 @@
       </ElForm>
     </GlassPanel>
 
-    <GlassPanel title="链接签名" description="关闭签名后拿到直链就能下载，公网不建议关。">
+    <GlassPanel title="链接签名">
       <ElForm label-width="140px" label-position="left">
         <ElFormItem label="关闭签名">
           <ElSwitch v-model="switches.noSign" @change="saveSwitch('noSign')" />

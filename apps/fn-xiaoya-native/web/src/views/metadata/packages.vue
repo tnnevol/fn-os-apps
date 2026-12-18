@@ -202,15 +202,11 @@
         </ElAlert>
 
         <!-- 目录内的文件操作：新建 / 重命名 / 删除 -->
-        <GlassPanel
-          v-if="mediaRoot !== ''"
-          title="目录管理"
-          description="管理元数据目录里的文件夹；下载与解压由下方元数据包按钮触发。"
-        >
+        <GlassPanel v-if="mediaRoot !== ''" title="目录管理">
           <MediaBrowser :key="mediaRoot" :root="mediaRoot" />
         </GlassPanel>
 
-        <GlassPanel title="元数据包" description="同一时间只允许一个任务运行" :flush="false">
+        <GlassPanel title="元数据包" :flush="false">
           <template #header>
             <div class="packages__controls">
               <ElButton size="small" :loading="manualLoading" @click="doRefresh()"> 刷新 </ElButton>

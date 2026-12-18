@@ -94,7 +94,7 @@
 
 <template>
   <div class="general">
-    <GlassPanel title="镜像版本" description="切换镜像后需要重启容器才会生效">
+    <GlassPanel title="镜像版本">
       <ElForm label-width="120px" label-position="left">
         <ElFormItem label="小雅镜像">
           <ElSelect v-model="image" style="max-width: 320px" @change="saveImage">
@@ -124,7 +124,7 @@
       />
     </GlassPanel>
 
-    <GlassPanel title="网络代理" description="小雅访问网盘时可选走代理，留空表示直连">
+    <GlassPanel title="网络代理">
       <ElForm label-width="120px" label-position="left">
         <ElFormItem label="代理地址">
           <ElInput
@@ -143,10 +143,7 @@
       元数据目录属于「一次性配置」，放在常规设置比放在元数据包页更合适：
       那里是日常操作页，配置项混在操作里容易被忽略。
     -->
-    <GlassPanel
-      title="元数据目录"
-      description="元数据会写入你在飞牛中授权的目录。未经授权无法选择，也不能写入授权范围之外的路径。"
-    >
+    <GlassPanel title="元数据目录">
       <MediaDirPicker />
     </GlassPanel>
 

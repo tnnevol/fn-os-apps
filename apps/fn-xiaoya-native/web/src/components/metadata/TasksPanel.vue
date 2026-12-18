@@ -206,7 +206,7 @@
 
 <template>
   <div class="tasks">
-    <GlassPanel title="任务列表" description="同一时间只运行一个任务，刷新页面不影响执行">
+    <GlassPanel title="任务列表">
       <template #header>
         <ElButton size="small" :loading="manualLoading" @click="doRefresh"> 刷新 </ElButton>
       </template>

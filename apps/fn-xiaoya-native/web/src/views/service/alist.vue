@@ -138,7 +138,7 @@
 
 <template>
   <div class="alist">
-    <GlassPanel title="运行状态" description="容器由本应用的固定 Compose 项目管理">
+    <GlassPanel title="运行状态">
       <template #header>
         <ElButton size="small" :loading="loading" @click="load()"> 刷新 </ElButton>
       </template>
@@ -208,7 +208,7 @@
       </div>
     </GlassPanel>
 
-    <GlassPanel title="TV 连接器" description="与小雅服务同组启停，负责刷新 TV Token">
+    <GlassPanel title="TV 连接器">
       <div class="alist__tv">
         <div>
           <p class="alist__tv-state">
