@@ -8,9 +8,8 @@ import '@styles/index.scss' // 样式
 import '@utils/sys/console.ts' // 控制台输出内容
 import { setupGlobDirectives } from './directives'
 import { setupErrorHandle } from './utils/sys/error-handle'
-import { warmupTrim } from '@/utils/trimAuth'
 
-document.addEventListener('touchstart', function () {}, { passive: false })
+document.addEventListener('touchstart', () => {}, { passive: false })
 
 const app = createApp(App)
 initStore(app)

@@ -41,7 +41,7 @@ export function hasTrimApi() {
  * @param {object} data 该能力的参数
  * @returns {Promise<{ok: boolean, data?: any, code?: number, msg?: string, reason?: string}>} 成功时 ok 为真并带 data；失败时带可展示的 reason
  */
-export function callTrimApi(req, data = {}) {
+export function callTrimApi(req, data = {}, options = {}) {
   const token = process.env.TRIM_API_TOKEN
   if (typeof token !== 'string' || token === '') {
     return Promise.resolve({
@@ -68,7 +68,7 @@ export function callTrimApi(req, data = {}) {
           'Content-Length': Buffer.byteLength(body),
           Authorization: `Bearer ${token}`,
         },
-        timeout: 15_000,
+        timeout: Number.isInteger(options.timeoutMs) ? options.timeoutMs : 15_000,
       },
       (res) => {
         let raw = ''
@@ -126,12 +126,28 @@ export function callTrimApi(req, data = {}) {
  * 这是「元数据目录」的权威来源：用户在飞牛里授权了哪些目录，
  * 面板就只允许从这些目录里选，不能凭前端传一个路径就当已授权。
  */
+/** 授权目录缓存：授权是低频操作，页面每次浏览不必重新拉取。 */
+let sharedFoldersCache = null
+const SHARED_TTL_MS = 60_000
+
 export async function getSharedFolders() {
+  if (sharedFoldersCache !== null && Date.now() - sharedFoldersCache.at < SHARED_TTL_MS) {
+    return sharedFoldersCache.value
+  }
   const result = await callTrimApi('trim.file.getSharedAccessibleFolders', {})
-  if (!result.ok) return { ok: false, paths: [], reason: result.reason }
-  const paths = Array.isArray(result.data?.paths) ? result.data.paths.filter(p => typeof p === 'string') : []
-  return { ok: true, paths }
+  const value = result.ok
+    ? {
+        ok: true,
+        paths: Array.isArray(result.data?.paths) ? result.data.paths.filter(p => typeof p === 'string') : [],
+      }
+    : { ok: false, paths: [], reason: result.reason }
+  if (value.ok) sharedFoldersCache = { value, at: Date.now() }
+  return value
 }
+
+/** ACL 缓存：目录翻页/刷新会重复查同一个路径，没必要每次都打飞牛 socket。 */
+const aclCache = new Map()
+const ACL_TTL_MS = 30_000
 
 /**
  * 检查指定用户对若干路径的权限。
@@ -148,17 +164,32 @@ export async function checkUserAcl(uid, paths) {
     return { ok: false, acl: new Map(), reason: '缺少有效的用户 UID' }
   }
 
-  const result = await callTrimApi('trim.file.checkUserACL', { uid: numericUid, path: list })
-  if (!result.ok) return { ok: false, acl: new Map(), reason: result.reason }
-
+  const now = Date.now()
   const acl = new Map()
+  const missing = []
+  for (const path of list) {
+    const hit = aclCache.get(`${numericUid}:${path}`)
+    if (hit !== undefined && now - hit.at < ACL_TTL_MS) acl.set(path, hit.value)
+    else missing.push(path)
+  }
+  if (missing.length === 0) return { ok: true, acl }
+
+  const result = await callTrimApi('trim.file.checkUserACL', { uid: numericUid, path: missing }, { timeoutMs: 3_000 })
+  if (!result.ok) {
+    // 拉取失败时已缓存的路径仍可用，避免整页直接报错
+    if (acl.size > 0) return { ok: true, acl }
+    return { ok: false, acl: new Map(), reason: result.reason }
+  }
+
   for (const item of Array.isArray(result.data) ? result.data : []) {
     if (typeof item?.path !== 'string') continue
-    acl.set(item.path, {
+    const value = {
       readable: item.readable === true,
       writable: item.writable === true,
       deletable: item.deletable === true,
-    })
+    }
+    acl.set(item.path, value)
+    aclCache.set(`${numericUid}:${item.path}`, { value, at: now })
   }
   return { ok: true, acl }
 }

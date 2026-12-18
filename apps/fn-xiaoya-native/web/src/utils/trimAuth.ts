@@ -361,18 +361,23 @@ export async function openPathInFileManager(
   } catch {
     /*
      * 首次调用常因宿主握手尚未建立而超时（Connection timed out after
-     * 1500ms）。重建连接后重试一次，仍失败才把原因交给用户。
+     * 1500ms）。旧实例的 initPromise 可能已经死掉，直接丢弃缓存、
+     * 新建一个 SDK 实例重试一次，比在旧连接上 reconnect 更可靠。
      */
     try {
-      await sdk.reconnectHost()
-      await sdk.openFileManager(path)
-      return { supported: true }
+      sdkPromise = null
+      const fresh = await getSdk()
+      if (fresh !== null) {
+        await fresh.openFileManager(path)
+        return { supported: true }
+      }
     } catch (retryError) {
       return {
         supported: false,
         reason: retryError instanceof Error ? retryError.message : String(retryError)
       }
     }
+    return { supported: false, reason: '无法连接飞牛宿主，请刷新页面后重试' }
   }
 }
 

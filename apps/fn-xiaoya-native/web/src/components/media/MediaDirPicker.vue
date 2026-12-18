@@ -26,7 +26,7 @@
     saveMediaDir,
     type MediaDirState
   } from '@/api/xiaoya'
-  import { onAuthCallback, pickSharedFolder, warmupTrim } from '@/utils/trimAuth'
+  import { onAuthCallback, pickSharedFolder } from '@/utils/trimAuth'
 
   defineOptions({ name: 'MediaDirPicker' })
 
@@ -246,9 +246,6 @@
   // SDK 握手已在应用启动时预热（见 main.ts），这里只加载目录配置
   onMounted(() => {
     void load()
-    // SDK 握手最长约 9s（非宿主环境要等 1.5s+5s+1.5s 三轮探测才放弃）。
-    // 进入页面就开始预热，用户点按钮时通常已经就绪，不必干等。
-    void warmupTrim()
   })
 
   onUnmounted(stopAuthListen)
