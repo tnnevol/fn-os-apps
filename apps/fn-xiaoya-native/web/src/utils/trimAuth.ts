@@ -118,40 +118,38 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined>
 }
 
 /**
- * 是否应按「独立浏览器」处理。
+ * SDK 判定的运行环境。
  *
- * 判断依据优先看客观事实：页面是否被嵌在 iframe 里。
- * - 在 iframe 内 → 一定是宿主嵌入，走 pickSharedFile 直调；
- * - 顶层页面 → 独立浏览器，走 openAppAuth。
- *
- * SDK 的 isStandaloneWeb 作为补充：它握手成功时更权威，
- * 但握手超时时保持初值 false，不能单凭它下结论。
+ * 统一按 SDK 的 isWeb / isStandaloneWeb 判断，不再用 window.parent：
+ * - NAS iframe：isWeb=true，isStandaloneWeb=false；
+ * - NAS App：isWeb=false，isStandaloneWeb=false；
+ * - NAS Web 网关（独立 Web）：isWeb=true，isStandaloneWeb=true。
  *
  * @param sdk SDK 实例
- * @returns 是否走独立浏览器路径
+ * @returns 环境信息
+ */
+export function getSdkEnvironment(sdk: TrimApp): {
+  isWeb: boolean
+  isStandaloneWeb: boolean
+  kind: 'iframe' | 'app' | 'standalone'
+} {
+  const isWeb = sdk.isWeb === true
+  const isStandaloneWeb = sdk.isStandaloneWeb === true
+  const kind = isStandaloneWeb ? 'standalone' : isWeb ? 'iframe' : 'app'
+  return { isWeb, isStandaloneWeb, kind }
+}
+
+/**
+ * 是否按「独立浏览器」处理。
+ *
+ * 只信 SDK 的 isStandaloneWeb：NAS App 即使没有 iframe 父窗口，
+ * isStandaloneWeb 也为 false，不能再用 window.parent 误判。
+ *
+ * @param sdk SDK 实例
+ * @returns 是否独立 Web
  */
 async function resolveStandalone(sdk: TrimApp): Promise<boolean> {
-  // 宿主内嵌时 window.parent !== window，这是最可靠的物理事实，优先用它
-  const inIframe = typeof window !== 'undefined' && window.parent !== window
-  if (inIframe) return false
-
-  // 顶层页面：向 SDK 询问宿主能力。
-  //
-  // 不能用 isStandaloneWeb 判断：它在构造函数里初值为 false，
-  // 只有 init() 完成后才可能变 true（isStandaloneWeb = osConnector === null）。
-  // 初始化未完成时读到 false，会被误判成「在宿主内」，于是去调只存在于
-  // iframe/host 环境下的 pickSharedFile，报 "Host bridge is not available"。
-  //
-  // getHostCapabilities() 内部有 5s 超时，返回 runtime 是 SDK 自己的权威结论：
-  // - desktop：确实是飞牛桌面宿主（虽然不在 iframe 里，例如被单独打开）
-  // - web / unknown：没有可用宿主，按独立浏览器处理
-  try {
-    const caps = await sdk.getHostCapabilities()
-    return caps.runtime !== 'desktop'
-  } catch {
-    // 连能力都问不到，说明没有任何宿主通道，按独立浏览器处理
-    return true
-  }
+  return sdk.isStandaloneWeb === true
 }
 
 /**
@@ -162,14 +160,7 @@ async function resolveStandalone(sdk: TrimApp): Promise<boolean> {
 export async function isHostAvailable(): Promise<boolean> {
   const sdk = await getSdk()
   if (sdk === null) return false
-  // 与 pickSharedFolder 用同一套判据：只有 runtime === 'desktop' 才算宿主可用。
-  // 若按 isStandaloneWeb 推断，开发环境会被误判成「支持授权」，点了没反应。
-  try {
-    const caps = await sdk.getHostCapabilities()
-    return caps.runtime === 'desktop'
-  } catch {
-    return false
-  }
+  return sdk.isStandaloneWeb !== true
 }
 
 /**
@@ -351,11 +342,10 @@ export async function openPathInFileManager(
   if (sdk === null) {
     return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
   }
-  /*
-   * 不要在调用前用 window.parent 判断「是否宿主」：飞牛把应用作为
-   * 独立窗口打开时也是 top-level，但宿主桥仍可用。直接交给 SDK，
-   * 失败时再返回真实原因，避免误拦所有打开操作。
-   */
+  // 只信 SDK 的 isStandaloneWeb；NAS App（非 iframe）同样不是独立 Web
+  if (sdk.isStandaloneWeb === true) {
+    return { supported: false, reason: '请在飞牛桌面中打开本应用后再使用文件管理器' }
+  }
   try {
     await sdk.openFileManager(path)
     return { supported: true }
@@ -401,7 +391,10 @@ export async function showPathDetails(
   if (sdk === null) {
     return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
   }
-  // 同上：top-level 也可能是飞牛应用窗口，不能提前判定为独立浏览器
+  // 同上：只信 SDK 的 isStandaloneWeb
+  if (sdk.isStandaloneWeb === true) {
+    return { supported: false, reason: '请在飞牛桌面中打开本应用后再查看文件详情' }
+  }
   try {
     await sdk.showFileDetails([path])
     return { supported: true }
