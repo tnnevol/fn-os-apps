@@ -106,7 +106,7 @@
     }
   }
 
-  async function submit(row: MetadataPackage, type: string) {
+  async function submit(row: MetadataPackage, type: string, restart = false) {
     // 配置包会覆盖 Emby 配置，属于破坏性操作，必须二次确认
     if (row.target === 'config' && type !== 'download') {
       try {
@@ -121,7 +121,7 @@
     }
     submitting.value = `${row.name}:${type}`
     try {
-      await createTask({ type, package: row.name })
+      await createTask({ type, package: row.name, restart })
       ElMessage.success('任务已创建，可在「元数据 → 任务」查看进度')
       await load()
     } finally {
@@ -152,7 +152,10 @@
    */
   function onMore(row: Record<string, unknown>, command: string) {
     const pkg = asPackage(row)
-    if (command === 'download') void submit(pkg, 'download')
+    if (command === 'download') {
+      // 下载不完整时续传；已下载时「重新下载」必须清掉旧文件
+      void submit(pkg, 'download', pkg.downloaded && !pkg.incomplete)
+    } else if (command === 'restart_download_extract') void submit(pkg, 'download_extract', true)
     else if (command === 'extract') void submit(pkg, 'extract')
   }
 
@@ -263,12 +266,35 @@
               让用户知道会覆盖现有压缩包。
             -->
                 <ElButton
+                  v-if="row.incomplete"
+                  size="small"
+                  type="primary"
+                  :disabled="busy"
+                  :loading="submitting === `${row.name}:download_extract`"
+                  title="从断点继续下载并解压"
+                  @click="submit(asPackage(row), 'download_extract')"
+                >
+                  继续下载解压
+                </ElButton>
+                <ElButton
+                  v-else-if="row.downloaded && !row.extracted"
+                  size="small"
+                  type="primary"
+                  :disabled="busy"
+                  :loading="submitting === `${row.name}:extract`"
+                  title="解压已下载的压缩包"
+                  @click="submit(asPackage(row), 'extract')"
+                >
+                  解压
+                </ElButton>
+                <ElButton
+                  v-else
                   size="small"
                   type="primary"
                   :disabled="busy"
                   :loading="submitting === `${row.name}:download_extract`"
                   :title="row.downloaded ? '重新下载并解压' : '下载并解压'"
-                  @click="submit(asPackage(row), 'download_extract')"
+                  @click="submit(asPackage(row), 'download_extract', row.downloaded)"
                 >
                   {{ row.downloaded ? '重新下载解压' : '下载解压' }}
                 </ElButton>
@@ -293,7 +319,10 @@
                   <template #dropdown>
                     <ElDropdownMenu>
                       <ElDropdownItem command="download">
-                        {{ row.downloaded ? '重新下载' : '下载' }}
+                        {{ row.incomplete ? '继续下载' : row.downloaded ? '重新下载' : '下载' }}
+                      </ElDropdownItem>
+                      <ElDropdownItem v-if="row.incomplete" command="restart_download_extract">
+                        重新下载解压
                       </ElDropdownItem>
                       <ElDropdownItem
                         command="extract"

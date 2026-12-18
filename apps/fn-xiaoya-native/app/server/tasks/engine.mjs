@@ -562,6 +562,7 @@ export async function packagesStatusWithMeta() {
  */
 export function createTask(input) {
   const { type, package: pkgName } = input ?? {}
+  const restart = input?.restart === true
   if (!TASK_TYPES.has(type)) {
     throw badRequest('不支持的任务类型', '支持：下载、解压、下载并解压、清理压缩包')
   }
@@ -594,6 +595,8 @@ export function createTask(input) {
     package: pkg.name,
     label: pkg.label,
     dirs,
+    /** 重新下载：清掉旧压缩包/分片，忽略断点从 0 开始 */
+    restart,
     /*
      * 位置信息：用户排查时最常问「文件到底在哪」。
      * - remotePath 是它在小雅里的路径（下载来源）；
@@ -731,7 +734,14 @@ async function downloadStage(task, pkg) {
   const archive = archivePathFor(pkg.name)
   const partial = `${archive}.part`
 
-  if (existsSync(archive)) {
+  if (task.restart) {
+    // 用户明确选择「重新下载」：旧包/旧分片都不可信，从 0 开始
+    rmSync(archive, { force: true })
+    rmSync(partial, { force: true })
+    rmSync(`${archive}.aria2`, { force: true })
+    log(task, '重新下载：已清理旧压缩包与断点分片')
+  }
+  else if (existsSync(archive)) {
     log(task, '压缩包已存在，跳过下载，改为校验现有文件')
     const remoteExisting = await remotePackageMeta(pkg.name)
     // 已存在的文件没有增量哈希，只能读一遍（此时通常是在排查上一次下载）
@@ -754,7 +764,7 @@ async function downloadStage(task, pkg) {
   const url = metadataDownloadUrl(pkg.name, alistBaseUrl())
   log(task, `下载地址：${url}`)
 
-  const existing = sizeOf(partial)
+  let existing = sizeOf(partial)
   const headers = existing > 0 ? { Range: `bytes=${existing}-` } : {}
   if (existing > 0) log(task, `从 ${existing} 字节续传`)
 
@@ -781,6 +791,18 @@ async function downloadStage(task, pkg) {
   }
   if (response.body === null) throw new Error('下载响应为空，请检查小雅服务状态')
 
+  /*
+   * 服务端支持 Range 时返回 206；如果返回 200，说明断点没有生效，
+   * 不能以 append 方式把完整文件接到旧分片后面，否则文件会损坏。
+   * 这种情况直接从头写。
+   */
+  const contentRange = response.headers.get('content-range') ?? ''
+  const rangeStart = /^bytes\s+(\d+)-/i.exec(contentRange)?.[1]
+  if (existing > 0 && (response.status !== 206 || (rangeStart !== undefined && Number(rangeStart) !== existing))) {
+    log(task, '服务端未按断点返回，改为从 0 重新下载')
+    existing = 0
+  }
+
   /**
    * 下载前先按响应头判断：体积明显偏小就不必白下。
    *
@@ -796,7 +818,11 @@ async function downloadStage(task, pkg) {
     )
   }
 
-  const total = existing + Number(response.headers.get('content-length') ?? 0)
+  const rangeTotal = /\/(\d+)$/.exec(contentRange)?.[1]
+  const remaining = Number(response.headers.get('content-length') ?? 0)
+  const total = rangeTotal !== undefined
+    ? Number(rangeTotal)
+    : existing + remaining
   patch(task, { stage: 'downloading', totalBytes: total })
 
   // 拿到真实大小后再校验一次剩余空间。
@@ -830,6 +856,17 @@ async function downloadStage(task, pkg) {
     sha256: createHash('sha256'),
   }
 
+  /*
+   * 续传时先读一遍已有分片补算哈希；否则最终哈希只包含新数据，
+   * 会把一个完整文件误判成校验失败。
+   */
+  if (existing > 0) {
+    log(task, `校验已有分片：${formatBytes(existing)}`)
+    for await (const chunk of createReadStream(partial)) {
+      for (const hasher of Object.values(hashers)) hasher.update(chunk)
+    }
+  }
+
   const sink = createWriteStream(partial, { flags: existing > 0 ? 'a' : 'w' })
   let received = existing
   let tickAt = Date.now()
@@ -841,9 +878,7 @@ async function downloadStage(task, pkg) {
       if (cancelRequests.has(task.id)) break
       sink.write(chunk)
       // 边下边算：完成时不必再把几十 GB 的文件读一遍
-      if (existing === 0) {
-        for (const hasher of Object.values(hashers)) hasher.update(chunk)
-      }
+      for (const hasher of Object.values(hashers)) hasher.update(chunk)
       received += chunk.length
       const now = Date.now()
       if (now - tickAt >= 1000) {
@@ -885,12 +920,14 @@ async function downloadStage(task, pkg) {
   }
 
   renameSync(partial, archive)
+  // 外部下载器残留的 .aria2 会让状态一直显示「下载不完整」
+  rmSync(`${archive}.aria2`, { force: true })
   // 新压缩包意味着旧的解压记录失效，等本次解压成功后再写入
   clearExtractedMarker(task.package)
   log(task, `下载完成：${received} 字节`)
 
   // 只有从头下载时增量哈希才是完整的；续传要重新读文件
-  const verify = await verifyArchive(task, archive, remote, existing === 0 ? hashers : null)
+  const verify = await verifyArchive(task, archive, remote, hashers)
   patch(task, {
     stage: 'downloaded',
     progress: 100,

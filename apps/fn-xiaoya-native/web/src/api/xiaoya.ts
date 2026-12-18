@@ -309,7 +309,12 @@ export function fetchTasks() {
   return request.get<ApiEnvelope<{ tasks: MetadataTask[] }>>({ url: '/api/metadata/tasks' })
 }
 
-export function createTask(payload: { type: string; package: string; dirs?: string[] }) {
+export function createTask(payload: {
+  type: string
+  package: string
+  dirs?: string[]
+  restart?: boolean
+}) {
   return request.post<ApiEnvelope<MetadataTask>>({ url: '/api/metadata/tasks', data: payload })
 }
 
