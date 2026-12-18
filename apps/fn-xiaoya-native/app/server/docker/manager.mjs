@@ -809,12 +809,13 @@ export async function alistAction(action) {
        * `compose restart` 不会创建它，却可能返回成功。此时改为 up -d，
        * 否则用户点了「重启」看到的还是「未创建」。
        */
-      if (!current.exists || !current.running) {
-        await runCompose('up', ['-d'], { timeoutMs: 600_000 })
-        return { action, message: current.exists ? '小雅已重启' : '小雅已创建并启动' }
-      }
-      await runCompose('restart')
-      return { action, message: '小雅已重启' }
+      /*
+       * 用 up -d --force-recreate 而不是 compose restart：
+       * restart 只重启现有容器，不会应用新镜像/新端口/新环境变量，
+       * 用户改完镜像或 Emby 端口后点重启仍然不生效（真机复现）。
+       */
+      await runCompose('up', ['-d', '--force-recreate'], { timeoutMs: 600_000 })
+      return { action, message: current.exists ? '小雅已重启' : '小雅已创建并启动' }
     }
     case 'update': {
       await migrateLegacyTvProject()

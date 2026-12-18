@@ -217,7 +217,6 @@
             </ElTag>
             <span class="alist__tv-text">{{ tvStatus?.statusText || '未创建' }}</span>
           </p>
-          <p class="alist__open-hint"> 仅 TV Token 扫码时需要；扫码成功后若不启用会保持关闭。 </p>
         </div>
         <div class="alist__actions">
           <ElButton
