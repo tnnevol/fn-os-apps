@@ -21,11 +21,14 @@
     fetchMediaDir,
     fetchSync,
     fetchSyncState,
+    fetchMirrors,
     fetchSyncTree,
+    probeMirrors,
     runSync,
     saveSync,
     type SyncConfig,
     type ScheduleConfig,
+    type MirrorProbe,
     type SyncState,
     type SyncTreeNode
   } from '@/api/xiaoya'
@@ -59,8 +62,12 @@
     strmTo: '',
     count: 16,
     nfo: true,
+    mirror: '',
     schedule: { mode: 'off', hour: 3, minute: 0, day: 1 }
   })
+  /** 镜像测速结果 */
+  const mirrors = ref<MirrorProbe[]>([])
+  const mirrorsLoading = ref(false)
   const availablePaths = ref<string[]>([])
   /** 设备性能推荐值（并发数等） */
   const capacity = ref<{
@@ -85,7 +92,6 @@
   /** ElTreeSelect 的选中值（即 form.paths 的双向镜像） */
   const selectedPaths = ref<string[]>([])
   /** 当前使用的镜像，展示给用户知道在跟谁同步 */
-  const mirrorInfo = ref('')
 
   /** 树节点：ElTree 需要 leaf 字段判断是否显示展开箭头。 */
   interface TreeNode extends SyncTreeNode {
@@ -161,6 +167,48 @@
     return 'info'
   })
 
+  /** 拉取镜像列表与延迟。 */
+  async function loadMirrors() {
+    mirrorsLoading.value = true
+    try {
+      const res = await fetchMirrors()
+      mirrors.value = res.data.mirrors ?? []
+    } catch {
+      mirrors.value = []
+    } finally {
+      mirrorsLoading.value = false
+    }
+  }
+
+  /** 重新测速并刷新列表。 */
+  async function refreshMirrors() {
+    mirrorsLoading.value = true
+    try {
+      await probeMirrors()
+      await loadMirrors()
+    } finally {
+      mirrorsLoading.value = false
+    }
+  }
+
+  /**
+   * 切换镜像后重新加载目录树。
+   *
+   * 不同镜像的目录可能不一致，已勾选的路径不能继续沿用；清空选择并
+   * 重新抓根目录，让用户按新镜像重新勾。
+   */
+  async function onMirrorChange() {
+    selectedPaths.value = []
+    onSelectChange([])
+    treeData.value = []
+    treeCacheData.value = []
+    try {
+      treeData.value = await loadTree('')
+    } catch {
+      treeData.value = []
+    }
+  }
+
   async function load() {
     const res = await fetchSync()
     // 显式构造，避免把后端的可选字段带进 ref 的联合类型推导
@@ -171,6 +219,7 @@
       strmTo: res.data.config.strmTo,
       count: res.data.config.count,
       nfo: res.data.config.nfo,
+      mirror: res.data.config.mirror ?? '',
       schedule: { ...res.data.config.schedule }
     }
     // TreeSelect 的选中值与表单保持镜像；同时补齐 cacheData，
@@ -206,8 +255,7 @@
   async function loadTree(path = '') {
     treeLoading.value = true
     try {
-      const res = await fetchSyncTree(path, 1)
-      mirrorInfo.value = res.data.base
+      const res = await fetchSyncTree(path, 1, form.value.mirror)
       return toTreeNodes(res.data.entries)
     } finally {
       treeLoading.value = false
@@ -243,8 +291,7 @@
       try {
         // level 0 是虚拟根，没有 data.path；此时抓顶层目录
         const path = node.level === 0 ? '' : (node.data?.path ?? '')
-        const res = await fetchSyncTree(path, 1)
-        if (node.level === 0) mirrorInfo.value = res.data.base
+        const res = await fetchSyncTree(path, 1, form.value.mirror)
         const nodes = toTreeNodes(res.data.entries)
 
         // 关键：把加载结果登记到 known。
@@ -431,6 +478,7 @@
         strmTo: res.data.config.strmTo,
         count: res.data.config.count,
         nfo: res.data.config.nfo,
+        mirror: res.data.config.mirror ?? '',
         schedule: { ...res.data.config.schedule }
       }
       ElMessage.success('同步设置已保存')
@@ -490,6 +538,7 @@
 
   onMounted(async () => {
     await load()
+    void loadMirrors()
     // 目录授权状态决定「启用同步」能否操作，与配置并行拉取
     void loadMediaDir()
     // 首次进入先探一次镜像，让「当前镜像」有值；失败不影响其它功能
@@ -534,6 +583,29 @@
           </ElButton>
         </ElFormItem>
 
+        <ElFormItem label="镜像">
+          <div class="sync__mirror-row">
+            <ElSelect
+              v-model="form.mirror"
+              :loading="mirrorsLoading"
+              class="sync__mirror-select"
+              placeholder="自动选择最快镜像"
+              @change="onMirrorChange"
+            >
+              <ElOption label="自动（最快）" value="" />
+              <ElOption
+                v-for="item in mirrors"
+                :key="item.base"
+                :label="`${item.base.replace(/^https?:\/\//, '')}${item.ok && item.ms !== null ? ` · ${item.ms} ms` : ' · 超时'}`"
+                :value="item.base"
+              />
+            </ElSelect>
+            <ElButton size="small" text :loading="mirrorsLoading" @click="refreshMirrors">
+              测速
+            </ElButton>
+          </div>
+        </ElFormItem>
+
         <ElFormItem label="同步目录">
           <div class="sync__dirs">
             <!--
@@ -567,9 +639,6 @@
               <ElButton size="small" text :loading="treeLoading" @click="reloadTree">
                 刷新目录
               </ElButton>
-              <span v-if="mirrorInfo" class="sync__mirror">
-                当前镜像：<code>{{ mirrorInfo }}</code>
-              </span>
             </div>
           </div>
         </ElFormItem>
@@ -730,6 +799,16 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
+
+    &__mirror-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    &__mirror-select {
+      width: 320px;
+    }
 
     &__hint {
       margin: 0;

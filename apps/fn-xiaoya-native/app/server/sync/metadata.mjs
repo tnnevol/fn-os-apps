@@ -28,7 +28,7 @@ import { dirname, join } from 'node:path'
 import { badRequest } from '../http/respond.mjs'
 import { stateDir } from '../paths.mjs'
 import { resolveMediaDir } from '../trim/media-dir.mjs'
-import { resolveMirror } from './mirror.mjs'
+import { assertKnownMirror, resolveMirror } from './mirror.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
 
 
@@ -79,6 +79,13 @@ const DEFAULTS = {
     /** weekly 用 0-6（周日 0）；monthly 用 1-31 */
     day: 1,
   },
+  /**
+   * 用户选择的镜像；空字符串表示自动选择最快镜像。
+   *
+   * 仅影响同步扫描/目录树，不改变其他网络请求。
+   */
+  mirror: '',
+
   /** 最近一次运行信息 */
   lastRun: null,
 }
@@ -208,6 +215,13 @@ export function writeSyncConfig(input) {
 
   if (input?.strmFrom !== undefined) next.strmFrom = String(input.strmFrom).trim()
   if (input?.strmTo !== undefined) next.strmTo = String(input.strmTo).trim()
+  if (input?.mirror !== undefined) {
+    const value = String(input.mirror).trim()
+    if (value !== '' && !/^https?:\/\/\S+$/i.test(value)) {
+      throw badRequest('镜像地址不合法', '请从镜像列表中重新选择')
+    }
+    next.mirror = value.replace(/\/+$/, '')
+  }
 
   if (input?.count !== undefined) {
     const n = Number(input.count)
@@ -238,9 +252,9 @@ export function writeSyncConfig(input) {
  * 但格式在不同版本间有差异。这里直接抓目录 HTML 并解析出
  * `(文件名, 时间戳, 线上大小)`，失败时明确返回原因。
  */
-export async function fetchScanEntries(mediaBase, paths, onProgress) {
-  // 用测速选出的镜像，而不是写死一个域名：镜像可达性差异很大
-  const source = await resolveMirror()
+export async function fetchScanEntries(mediaBase, paths, onProgress, mirror = '') {
+  // 优先使用用户选择的镜像；空字符串时按测速自动选择
+  const source = mirror === '' ? await resolveMirror() : await assertKnownMirror(mirror)
   const entries = []
   const failures = []
   const visited = new Set()
@@ -435,7 +449,9 @@ export function needsSync(mediaBase, entry, options = {}) {
  * 下次 `needsSync` 据此跳过——这是保证「不重复下载」的唯一依据。
  */
 export async function syncEntry(mediaBase, entry, config) {
-  const source = await resolveMirror()
+  const source = config.mirror === undefined || config.mirror === ''
+    ? await resolveMirror()
+    : await assertKnownMirror(config.mirror)
   const existed = existsSync(localPathOf(mediaBase, entry))
   const action = existed ? 'updated' : 'added'
   /*

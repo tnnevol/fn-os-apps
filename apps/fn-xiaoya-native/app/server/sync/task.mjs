@@ -159,12 +159,17 @@ export function startSync() {
 /** 同步主流程。 */
 async function runSync(mediaBase, config) {
   try {
-    const scan = await fetchScanEntries(mediaBase, config.paths, ({ pages, entries: count }) => {
-      writeState({
-        stage: 'scanning',
-        message: `正在扫描目录：${pages} 个目录，${count} 个文件`,
-      })
-    })
+    const scan = await fetchScanEntries(
+      mediaBase,
+      config.paths,
+      ({ pages, entries: count }) => {
+        writeState({
+          stage: 'scanning',
+          message: `正在扫描目录：${pages} 个目录，${count} 个文件`,
+        })
+      },
+      config.mirror,
+    )
     if (!scan.ok) {
       log(`拉取列表失败：${scan.reason}`)
       writeState({ status: 'failed', stage: 'failed', finishedAt: Date.now(), message: scan.reason })

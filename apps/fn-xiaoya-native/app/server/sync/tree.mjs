@@ -10,7 +10,7 @@
  * 只做「读目录」这一件事，不接受任意 URL，避免变成开放代理。
  */
 import { serverError } from '../http/respond.mjs'
-import { resolveMirror } from './mirror.mjs'
+import { assertKnownMirror, resolveMirror } from './mirror.mjs'
 
 /** 单次抓取超时。 */
 const FETCH_TIMEOUT_MS = 12_000
@@ -92,9 +92,10 @@ function parseAutoindex(html) {
  * @param {string} path 相对路径，空字符串表示根
  * @param {number} depth 展开层数：1 只列当前层，>1 递归展开子目录
  */
-export async function fetchTree(path, depth = 1) {
+export async function fetchTree(path, depth = 1, mirror = '') {
   const clean = sanitizePath(path)
-  const base = await resolveMirror()
+  // 指定镜像时必须来自候选列表，避免后端被当成任意 URL 代理
+  const base = mirror === '' ? await resolveMirror() : await assertKnownMirror(mirror)
   const target = buildUrl(base, clean)
 
   // 只允许请求镜像站本身：base 由 mirror.mjs 决定，不接受外部传入

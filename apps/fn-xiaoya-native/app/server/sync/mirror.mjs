@@ -87,11 +87,34 @@ async function fetchPool() {
   }
 }
 
-/** 候选镜像列表（去重，官方池优先）。 */
+let candidatesCache = null
+
+/** 候选镜像列表（去重，官方池优先；缓存 10 分钟）。 */
 async function candidateMirrors() {
+  if (candidatesCache !== null && Date.now() - candidatesCache.at < CACHE_TTL_MS) {
+    return candidatesCache.list
+  }
   const pool = await fetchPool()
   const merged = [...pool, ...FALLBACK_MIRRORS.map(normalizeMirror).filter(Boolean)]
-  return [...new Set(merged)]
+  const list = [...new Set(merged)]
+  candidatesCache = { list, at: Date.now() }
+  return list
+}
+
+/**
+ * 规范化并校验一个用户选择的镜像。
+ *
+ * @param {string} raw 镜像地址
+ * @returns {Promise<string>} 规范化后的镜像；不在候选列表中时抛 400
+ */
+export async function assertKnownMirror(raw) {
+  const normalized = normalizeMirror(raw)
+  if (normalized === null) throw serverError('镜像地址不合法', '请从镜像列表中重新选择')
+  const list = await candidateMirrors()
+  if (!list.includes(normalized)) {
+    throw serverError('镜像不在候选列表中', '请重新测速后从列表中选择')
+  }
+  return normalized
 }
 
 /**
@@ -171,6 +194,7 @@ export async function resolveMirror() {
 /** 清空缓存，供「重新测速」按钮使用。 */
 export function resetMirrorCache() {
   cache = null
+  candidatesCache = null
 }
 
 /**

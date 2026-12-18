@@ -427,6 +427,8 @@ export interface SyncConfig {
   strmTo: string
   count: number
   nfo: boolean
+  /** 指定镜像；空字符串表示自动选择最快 */
+  mirror: string
   /** 定时策略：mode 为 off 表示不定时 */
   schedule: ScheduleConfig
 }
@@ -508,10 +510,10 @@ export interface MirrorProbe {
   ms: number | null
 }
 
-export function fetchSyncTree(path = '', depth = 1) {
+export function fetchSyncTree(path = '', depth = 1, mirror = '') {
   return request.get<ApiEnvelope<SyncTreeResponse>>({
     url: '/api/sync/tree',
-    params: { path, depth }
+    params: { path, depth, mirror }
   })
 }
 

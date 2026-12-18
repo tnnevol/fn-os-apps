@@ -766,7 +766,7 @@ export function registerRoutes(router) {
   /** 目录树：由后端代理镜像抓取，避免浏览器跨域与直连不可达。 */
   router.get('/api/sync/tree', async ({ query }) => {
     const depth = Number(query?.depth ?? 1)
-    return ok(await fetchTree(query?.path ?? '', Number.isFinite(depth) ? depth : 1))
+    return ok(await fetchTree(query?.path ?? '', Number.isFinite(depth) ? depth : 1, String(query?.mirror ?? '')))
   })
 
   /** 镜像测速结果；用于面板展示「当前使用哪个镜像」。 */
