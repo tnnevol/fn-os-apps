@@ -881,16 +881,11 @@ async function downloadStage(task, pkg) {
   }
 
   /*
-   * 续传时先读一遍已有分片补算哈希；否则最终哈希只包含新数据，
-   * 会把一个完整文件误判成校验失败。
+   * 续传时不要先读几十 GB 的旧分片补哈希：真机上这一步会让任务
+   * 长时间停在「开始执行」，用户以为继续下载失效，也无法取消。
+   * 续传完成时不声称整包哈希通过，明确标记为未校验。
    */
-  if (existing > 0) {
-    log(task, `校验已有分片：${formatBytes(existing)}`)
-    for await (const chunk of createReadStream(partial)) {
-      for (const hasher of Object.values(hashers)) hasher.update(chunk)
-    }
-  }
-
+  const resumed = existing > 0
   const sink = createWriteStream(partial, { flags: existing > 0 ? 'a' : 'w' })
   let received = existing
   let tickAt = Date.now()
@@ -950,8 +945,16 @@ async function downloadStage(task, pkg) {
   clearExtractedMarker(task.package)
   log(task, `下载完成：${received} 字节`)
 
-  // 只有从头下载时增量哈希才是完整的；续传要重新读文件
-  const verify = await verifyArchive(task, archive, remote, hashers)
+  // 只有从头下载时增量哈希才是完整的；续传不阻塞读取旧分片
+  const verify = resumed
+    ? {
+        algorithm: 'none',
+        expected: null,
+        actual: '',
+        ok: null,
+        message: '续传完成，未做整包哈希校验',
+      }
+    : await verifyArchive(task, archive, remote, hashers)
   patch(task, {
     stage: 'downloaded',
     progress: 100,
