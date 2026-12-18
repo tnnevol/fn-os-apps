@@ -241,6 +241,65 @@
 
 <template>
   <div class="alist">
+    <GlassPanel title="Compose 容器">
+      <template #header>
+        <ElButton size="small" :loading="composeActing" @click="loadCompose"> 刷新 </ElButton>
+      </template>
+
+      <div class="alist__compose">
+        <div class="alist__compose-head">
+          <span class="alist__compose-project">{{ compose?.project || '—' }}</span>
+          <ElTag
+            :type="compose && compose.running === compose.total ? 'success' : 'info'"
+            size="small"
+          >
+            {{ compose?.running ?? 0 }} / {{ compose?.total ?? 0 }} 运行中
+          </ElTag>
+        </div>
+        <div class="alist__compose-list">
+          <ElTag
+            v-for="item in compose?.containers ?? []"
+            :key="item.name"
+            :type="item.running ? 'success' : 'info'"
+            effect="plain"
+            size="small"
+          >
+            {{ item.name }} · {{ item.running ? '运行中' : item.state || '未运行' }}
+          </ElTag>
+          <span v-if="!compose?.containers?.length" class="alist__open-hint">暂无容器</span>
+        </div>
+      </div>
+
+      <div class="alist__compose-actions">
+        <ElButton
+          size="small"
+          type="primary"
+          :loading="composeActing"
+          :disabled="!compose || (compose.running === compose.total && compose.total > 0)"
+          @click="actCompose('start')"
+        >
+          启动全部
+        </ElButton>
+        <ElButton
+          size="small"
+          :loading="composeActing"
+          :disabled="!compose || compose.running === 0"
+          @click="actCompose('stop')"
+        >
+          停止全部
+        </ElButton>
+        <ElButton
+          size="small"
+          type="danger"
+          plain
+          :loading="composeActing"
+          :disabled="!compose || compose.total === 0"
+          @click="actCompose('clear')"
+        >
+          清除全部
+        </ElButton>
+      </div>
+    </GlassPanel>
     <ContainerStatusCard
       title="运行状态"
       :status="status"
@@ -284,63 +343,6 @@
       @restart="actTv('restart')"
       @update="actTv('update')"
     />
-
-    <GlassPanel title="Compose 容器">
-      <template #header>
-        <ElButton size="small" :loading="composeActing" @click="loadCompose"> 刷新 </ElButton>
-      </template>
-
-      <div class="alist__compose">
-        <div class="alist__compose-head">
-          <span class="alist__compose-project">{{ compose?.project || '—' }}</span>
-          <ElTag
-            :type="compose && compose.running === compose.total ? 'success' : 'info'"
-            size="small"
-          >
-            {{ compose?.running ?? 0 }} / {{ compose?.total ?? 0 }} 运行中
-          </ElTag>
-        </div>
-        <div class="alist__compose-list">
-          <ElTag
-            v-for="item in compose?.containers ?? []"
-            :key="item.name"
-            :type="item.running ? 'success' : 'info'"
-            effect="plain"
-            size="small"
-          >
-            {{ item.name }} · {{ item.running ? '运行中' : item.state || '未运行' }}
-          </ElTag>
-          <span v-if="!compose?.containers?.length" class="alist__open-hint">暂无容器</span>
-        </div>
-      </div>
-
-      <div class="container-card__actions">
-        <ElButton
-          type="primary"
-          :loading="composeActing"
-          :disabled="!compose || (compose.running === compose.total && compose.total > 0)"
-          @click="actCompose('start')"
-        >
-          启动全部
-        </ElButton>
-        <ElButton
-          :loading="composeActing"
-          :disabled="!compose || compose.running === 0"
-          @click="actCompose('stop')"
-        >
-          停止全部
-        </ElButton>
-        <ElButton
-          type="danger"
-          plain
-          :loading="composeActing"
-          :disabled="!compose || compose.total === 0"
-          @click="actCompose('clear')"
-        >
-          清除全部
-        </ElButton>
-      </div>
-    </GlassPanel>
   </div>
 </template>
 
@@ -413,6 +415,21 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  /* 与容器卡操作按钮同样的小尺寸 */
+  .alist__compose-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-top: 16px;
+  }
+
+  .alist__compose-actions :deep(.el-button) {
+    height: 24px;
+    padding: 0 10px;
+    font-size: 12px;
   }
 
   .container-card__actions {
