@@ -173,6 +173,12 @@
     try {
       const res = await fetchMirrors()
       mirrors.value = res.data.mirrors ?? []
+      // 默认自动选中最快镜像；已保存的镜像失效时也回退到最快
+      const fastest = res.data.fastest ?? ''
+      const usable = mirrors.value.filter((item) => item.ok).map((item) => item.base)
+      if (fastest !== '' && (form.value.mirror === '' || !usable.includes(form.value.mirror))) {
+        form.value.mirror = fastest
+      }
     } catch {
       mirrors.value = []
     } finally {
@@ -538,10 +544,10 @@
 
   onMounted(async () => {
     await load()
-    void loadMirrors()
+    // 先测速并选中默认镜像，再加载目录树，保证树使用同一个镜像
+    await loadMirrors()
     // 目录授权状态决定「启用同步」能否操作，与配置并行拉取
     void loadMediaDir()
-    // 首次进入先探一次镜像，让「当前镜像」有值；失败不影响其它功能
     void loadTree('')
       .then((nodes) => {
         treeData.value = nodes
@@ -589,10 +595,9 @@
               v-model="form.mirror"
               :loading="mirrorsLoading"
               class="sync__mirror-select"
-              placeholder="自动选择最快镜像"
+              placeholder="请选择镜像"
               @change="onMirrorChange"
             >
-              <ElOption label="自动（最快）" value="" />
               <ElOption
                 v-for="item in mirrors"
                 :key="item.base"
