@@ -275,9 +275,11 @@
         <div class="console__bar">
           <div class="console__bar-inner" :style="{ width: usedPercent }" />
         </div>
-        <p class="metric__hint">
-          已用 {{ formatBytes(capacity.used ?? 0) }} / 共 {{ formatBytes(capacity.total ?? 0) }}，
-          可用 <strong>{{ formatBytes(capacity.free ?? 0) }}</strong>
+        <p class="console__storage-info">
+          <span class="console__storage-used">
+            已用 {{ formatBytes(capacity.used ?? 0) }} / 共 {{ formatBytes(capacity.total ?? 0) }}
+          </span>
+          <span class="console__storage-free"> 可用 {{ formatBytes(capacity.free ?? 0) }} </span>
         </p>
         <ElAlert
           v-if="lowSpace"
@@ -374,8 +376,29 @@
     }
   }
 
-  .console__storage {
-    display: block;
+  /* 覆盖 .metric 的横向 flex：容量文字与进度条改为上下结构 */
+  .metric.console__storage {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .console__storage-info {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin: 0;
+    font-size: 12px;
+  }
+
+  .console__storage-used {
+    color: var(--el-text-color-regular);
+  }
+
+  .console__storage-free {
+    font-weight: 600;
+    color: var(--el-color-success);
   }
 
   .console__bar {
