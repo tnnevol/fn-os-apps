@@ -351,10 +351,11 @@ export async function openPathInFileManager(
   if (sdk === null) {
     return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
   }
-  const standalone = await resolveStandalone(sdk)
-  if (standalone) {
-    return { supported: false, reason: '请在飞牛桌面中打开本应用后再使用文件管理器' }
-  }
+  /*
+   * 不要在调用前用 window.parent 判断「是否宿主」：飞牛把应用作为
+   * 独立窗口打开时也是 top-level，但宿主桥仍可用。直接交给 SDK，
+   * 失败时再返回真实原因，避免误拦所有打开操作。
+   */
   try {
     await sdk.openFileManager(path)
     return { supported: true }
@@ -400,10 +401,7 @@ export async function showPathDetails(
   if (sdk === null) {
     return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
   }
-  const standalone = await resolveStandalone(sdk)
-  if (standalone) {
-    return { supported: false, reason: '请在飞牛桌面中打开本应用后再查看文件详情' }
-  }
+  // 同上：top-level 也可能是飞牛应用窗口，不能提前判定为独立浏览器
   try {
     await sdk.showFileDetails([path])
     return { supported: true }
