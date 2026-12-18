@@ -89,6 +89,13 @@
    * 只用于「把已选路径翻译成显示名称」和收集已知路径。
    */
   const treeData = ref<TreeNode[]>([])
+  /**
+   * ElTreeSelect 暴露的 treeRef。
+   *
+   * lazy 子节点加载完成后，父节点不会自动根据已选中的深层路径计算
+   * 半选状态；这里主动把当前选中集合重新写回树，触发父节点状态刷新。
+   */
+  const treeSelectRef = ref<{ treeRef?: { setCheckedKeys: (keys: string[]) => void } } | null>(null)
   /** ElTreeSelect 的选中值（即 form.paths 的双向镜像） */
   const selectedPaths = ref<string[]>([])
   /** 当前使用的镜像，展示给用户知道在跟谁同步 */
@@ -307,6 +314,8 @@
         recordLoaded(path, nodes)
 
         resolve(nodes)
+        // 等 ElTree 把懒加载节点挂到父节点后再重算勾选状态
+        syncTreeChecked()
       } catch {
         // 抓不到就当作没有子目录，避免整棵树卡住
         resolve([])
@@ -351,6 +360,13 @@
       next.set(parentPath, siblings)
     }
     loadedChildren.value = next
+  }
+
+  /** 把当前选中集合重新写回树，触发父节点的勾选/半选计算。 */
+  function syncTreeChecked() {
+    void nextTick(() => {
+      treeSelectRef.value?.treeRef?.setCheckedKeys(selectedPaths.value)
+    })
   }
 
   /** 从树里收集所有已知节点（含已加载的子节点）。 */
@@ -426,6 +442,7 @@
       selectedPaths.value = normalized
       void nextTick(() => {
         normalizing = false
+        syncTreeChecked()
       })
     }
 
@@ -623,6 +640,7 @@
               需要逐个确认时悬停即可看到完整列表。
             -->
             <ElTreeSelect
+              ref="treeSelectRef"
               v-model="selectedPaths"
               :props="treeProps"
               :cache-data="treeCacheData"
