@@ -228,7 +228,7 @@
               {{ tvStatus?.statusText || '未创建' }}
             </ElTag>
           </div>
-          <p class="metric__hint"> 115 转存扫码时会自动启动；不扫码可保持关闭。 </p>
+          <p class="metric__hint"> 与小雅服务同组启动，负责刷新 TV Token。 </p>
           <ElButton
             size="small"
             :type="tvStatus?.running ? 'default' : 'primary'"

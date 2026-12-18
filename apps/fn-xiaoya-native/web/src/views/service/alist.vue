@@ -208,7 +208,7 @@
       </div>
     </GlassPanel>
 
-    <GlassPanel title="TV 连接器" description="115 转存扫码用的独立服务，与主服务分开启停">
+    <GlassPanel title="TV 连接器" description="与小雅服务同组启停，负责刷新 TV Token">
       <div class="alist__tv">
         <div>
           <p class="alist__tv-state">
@@ -231,7 +231,14 @@
           </ElButton>
           <template v-else>
             <ElButton size="small" :loading="tvActing" @click="actTv('restart')"> 重启 </ElButton>
-            <ElButton size="small" :loading="tvActing" @click="actTv('stop')"> 停止 </ElButton>
+            <ElButton
+              v-if="!tvStatus?.required"
+              size="small"
+              :loading="tvActing"
+              @click="actTv('stop')"
+            >
+              停止
+            </ElButton>
           </template>
         </div>
       </div>

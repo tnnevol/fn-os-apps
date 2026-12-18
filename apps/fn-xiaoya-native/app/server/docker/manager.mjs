@@ -7,7 +7,7 @@
  * 命令与参数全部来自本模块的常量与已校验配置，路由只能选择动作名。
  */
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot } from '../paths.mjs'
 import { hostProbeUrl, probeTvToken } from '../auth/health-check.mjs'
@@ -21,9 +21,6 @@ import { readOpenTokenMode, TV_TOKEN_ENDPOINT } from '../auth/tv-token.mjs'
 /** TV Token 连接器：镜像、容器名与容器内访问地址。 */
 const TV_TOKEN_IMAGE = 'ddsderek/xiaoya-glue:aliyuntvtoken_connector'
 export const TV_TOKEN_CONTAINER = 'fn-xiaoya-aliyuntvtoken'
-/** TV 连接器独立 compose：启动它不应该把小雅主服务一起带起来。 */
-const TV_COMPOSE_FILE = 'docker-compose.tv.yaml'
-const TV_COMPOSE_PROJECT = 'fn-xiaoya-tv'
 
 /** compose 里的服务名：compose 子命令按服务名寻址，不是容器名。 */
 const TV_TOKEN_SERVICE = 'aliyuntvtoken'
@@ -154,26 +151,9 @@ ${portLines}
       - "/usr/share/zoneinfo:/usr/share/zoneinfo:ro"
     environment:
       TZ: Asia/Shanghai
-`
-}
 
-/**
- * 生成 TV 连接器单独的 compose 文件。
- *
- * 用户只想登录 TV Token 时不应该顺带启动小雅主服务，因此连接器使用
- * 独立项目与文件；端口与网络方式的处理与主 compose 保持一致。
- *
- * @param {string} image 小雅镜像（决定 hostmode 还是 bridge）
- * @returns {string} 文件内容
- */
-function tvComposeYaml(image) {
-  const hostMode = image === 'xiaoyaliu/alist:hostmode'
-  const tvPortLine = hostMode
-    ? '      - "127.0.0.1:34278:34278"'
-    : '      - "34278:34278"'
-  return `# 由 fn-xiaoya-native 自动生成，请勿手工编辑。
-# TV Token 连接器独立于小雅主服务，按需启停。
-services:
+  # TV Token 连接器：Xiaoya 刷新 Open Token 时会 POST 到它，必须与主服务
+  # 同项目启停，避免「小雅活着、连接器没起」导致 token 很快失效。
   aliyuntvtoken:
     image: ${TV_TOKEN_IMAGE}
     container_name: ${TV_TOKEN_CONTAINER}
@@ -183,35 +163,6 @@ ${tvPortLine}
     environment:
       TZ: Asia/Shanghai
 `
-}
-
-/**
- * 写入 TV 连接器 compose 文件并返回路径。
- *
- * @param {string} image 小雅镜像
- * @returns {string} compose 文件绝对路径
- */
-function writeTvCompose(image = readAlistImage()) {
-  ensureDirs()
-  const path = join(composeDir, TV_COMPOSE_FILE)
-  writeFileSync(path, tvComposeYaml(image), { mode: 0o644 })
-  return path
-}
-
-/**
- * 执行 TV 连接器 compose 子命令。
- *
- * @param {string} subcommand compose 子命令
- * @param {string[]} [extraArgs] 附加参数
- * @param {{timeoutMs?: number}} [options] 超时
- * @returns {Promise<{code: number, stdout: string, stderr: string}>} 结果
- */
-async function runTvCompose(subcommand, extraArgs = [], options = {}) {
-  const file = writeTvCompose()
-  return runDocker(
-    ['compose', '-f', file, '--project-directory', composeDir, '-p', TV_COMPOSE_PROJECT, subcommand, ...extraArgs],
-    options,
-  )
 }
 
 /**
@@ -231,6 +182,8 @@ export async function tvConnectorStatus() {
     running: /^Up /i.test(statusText),
     statusText,
     image: TV_TOKEN_IMAGE,
+    /** TV Token 模式下连接器是刷新链路的必需组件，不应单独停止 */
+    required: isTvConnectorRequired(),
   }
 }
 
@@ -244,8 +197,15 @@ export async function tvConnectorAction(action) {
   if (!['start', 'stop', 'restart'].includes(action)) {
     throw badRequest(`不支持的操作：${action}`, '仅支持启动、停止、重启')
   }
+  if (action === 'stop' && isTvConnectorRequired()) {
+    throw conflict(
+      'TV Token 依赖连接器刷新，不能单独停止',
+      '如需关闭连接器，请先切换到普通 Open Token 或删除 TV Token 配置',
+    )
+  }
   if (action === 'start') {
-    const result = await runTvCompose('up', ['-d'], { timeoutMs: 600_000 })
+    await migrateLegacyTvProject()
+    const result = await runCompose('up', ['-d', TV_TOKEN_SERVICE], { timeoutMs: 600_000 })
     if (result.code !== 0) {
       throw serverError(
         `TV 连接器启动失败：${firstLine(result.stderr) || '未知原因'}`,
@@ -255,11 +215,37 @@ export async function tvConnectorAction(action) {
     return { action, message: 'TV 连接器已启动' }
   }
   if (action === 'stop') {
-    await runTvCompose('down', [], { timeoutMs: 120_000 })
+    await runCompose('rm', ['-s', '-f', TV_TOKEN_SERVICE], { timeoutMs: 120_000 })
     return { action, message: 'TV 连接器已停止' }
   }
-  await runTvCompose('restart', [], { timeoutMs: 180_000 })
+  await runCompose('restart', [TV_TOKEN_SERVICE], { timeoutMs: 180_000 })
   return { action, message: 'TV 连接器已重启' }
+}
+
+/**
+ * 清理旧版「连接器独立项目」。
+ *
+ * 升级前连接器在 fn-xiaoya-tv 项目里；直接主 compose up 会因容器名/端口
+ * 冲突失败。这里先 down 掉旧项目并删除旧文件，迁移一次即可。
+ */
+async function migrateLegacyTvProject() {
+  const legacyFile = join(composeDir, 'docker-compose.tv.yaml')
+  if (!existsSync(legacyFile)) return
+  try {
+    await runDocker([
+      'compose', '-f', legacyFile, '--project-directory', composeDir,
+      '-p', 'fn-xiaoya-tv', 'down', '--remove-orphans',
+    ], { timeoutMs: 120_000 })
+  }
+  catch {
+    // 旧容器不存在时 down 可能报错，不影响新 compose
+  }
+  try {
+    rmSync(legacyFile, { force: true })
+  }
+  catch {
+    // 删除失败也不阻断启动
+  }
 }
 
 /**
@@ -779,6 +765,7 @@ export async function alistAction(action) {
   }
   switch (action) {
     case 'start': {
+      await migrateLegacyTvProject()
       const current = await alistStatus()
       // 容器已经在跑时端口本来就属于它，跳过冲突检查
       if (!current.running) {
@@ -814,6 +801,7 @@ export async function alistAction(action) {
       await runCompose('stop')
       return { action, message: '小雅已停止' }
     case 'restart': {
+      await migrateLegacyTvProject()
       await ensureTvTokenEndpoint({ probe: probeTvToken })
       const current = await alistStatus()
       /*
@@ -829,6 +817,7 @@ export async function alistAction(action) {
       return { action, message: '小雅已重启' }
     }
     case 'update': {
+      await migrateLegacyTvProject()
       ensureDockerAddress(localAddress())
       await runCompose('pull', [], { timeoutMs: 600_000 })
       await runCompose('up', ['-d', '--force-recreate'], { timeoutMs: 600_000 })

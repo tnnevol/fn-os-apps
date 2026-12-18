@@ -797,14 +797,18 @@ test('阿里转存 115：开启时写入真实内容，缺 Cookie 明确拒绝',
   store.writeConfig({ cookie115: '' })
 })
 
-test('compose：小雅与 TV Token 连接器分开，连接器用独立 compose', async () => {
+test('compose：TV Token 连接器与小雅同项目启停', async () => {
   const manager = await import('../app/server/docker/manager.mjs')
 
   manager.writeCompose('xiaoyaliu/alist:latest')
   const yaml = readFileSync(join(paths.composeDir, 'docker-compose.yaml'), 'utf8')
   assert.match(yaml, /container_name: fn-xiaoya-alist/)
-  // 连接器不再与主服务同 compose，启动 TV 登录不会顺带拉起小雅
-  assert.doesNotMatch(yaml, /aliyuntvtoken/)
+  /*
+   * 连接器负责刷新 TV Token，必须随小雅一起启停；分成两个项目会
+   * 出现「小雅活着、连接器没起」，token 很快失效。
+   */
+  assert.match(yaml, /container_name: fn-xiaoya-aliyuntvtoken/)
+  assert.match(yaml, /"34278:34278"/)
 
   const tvStatus = await manager.tvConnectorStatus()
   assert.equal(typeof tvStatus.running, 'boolean')

@@ -559,6 +559,8 @@ export interface TvConnectorStatus {
   running: boolean
   statusText: string
   image: string
+  /** TV Token 模式下为 true，连接器不能单独停止 */
+  required?: boolean
 }
 
 export function fetchTvConnectorStatus() {
