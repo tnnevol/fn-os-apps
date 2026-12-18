@@ -229,11 +229,7 @@
             </ElTag>
           </div>
           <p class="metric__hint"> 与小雅服务同组启动，负责刷新 TV Token。 </p>
-          <ElButton
-            size="small"
-            :type="tvStatus?.running ? 'default' : 'primary'"
-            @click="go('/service/alist')"
-          >
+          <ElButton size="small" @click="go('/service/alist')">
             {{ tvStatus?.running ? '查看服务' : '去启动' }}
           </ElButton>
         </GlassPanel>
