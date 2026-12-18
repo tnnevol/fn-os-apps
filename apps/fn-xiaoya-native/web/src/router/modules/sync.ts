@@ -1,4 +1,4 @@
-import { AppRouteRecord } from '@/types/router'
+import type { AppRouteRecord } from '@/types/router'
 
 /**
  * 元数据同步。
@@ -12,6 +12,7 @@ export const syncRoutes: AppRouteRecord = {
   component: '/settings/sync',
   meta: {
     title: 'menus.settings.sync',
+    keepAlive: true,
     icon: 'ri:refresh-line'
   }
 }

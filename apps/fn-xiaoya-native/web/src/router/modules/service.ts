@@ -1,4 +1,4 @@
-import { AppRouteRecord } from '@/types/router'
+import type { AppRouteRecord } from '@/types/router'
 
 /**
  * 小雅服务：容器状态、启停与日志。
@@ -12,6 +12,7 @@ export const serviceRoutes: AppRouteRecord = {
   component: '/service/alist',
   meta: {
     title: 'menus.service.alist',
+    keepAlive: true,
     icon: 'ri:play-circle-line'
   }
 }

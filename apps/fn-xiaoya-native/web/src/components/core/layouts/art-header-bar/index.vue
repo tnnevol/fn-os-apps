@@ -103,6 +103,11 @@
     }, time)
   }
 
+  /** 刷新当前菜单：更新当前组件 key，不销毁其它菜单的缓存 */
+  const refreshCurrentMenu = (): void => {
+    mittBus.emit('refresh-current-view')
+  }
+
   /**
    * 初始化语言设置
    */
@@ -216,7 +221,7 @@
           icon="ri:refresh-line"
           class="!ml-3 refresh-btn max-sm:!hidden"
           :style="{ marginLeft: !isLeftMenu ? '10px' : '0' }"
-          @click="reload"
+          @click="refreshCurrentMenu"
         />
 
         <!-- 快速入口 -->

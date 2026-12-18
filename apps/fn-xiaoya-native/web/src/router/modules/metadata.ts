@@ -1,4 +1,4 @@
-import { AppRouteRecord } from '@/types/router'
+import type { AppRouteRecord } from '@/types/router'
 
 /**
  * 元数据。
@@ -13,6 +13,7 @@ export const metadataRoutes: AppRouteRecord = {
   component: '/metadata/packages',
   meta: {
     title: 'menus.metadata.title',
+    keepAlive: true,
     icon: 'ri:database-2-line'
   }
 }

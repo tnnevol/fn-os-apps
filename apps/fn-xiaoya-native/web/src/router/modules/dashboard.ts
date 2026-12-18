@@ -1,4 +1,4 @@
-import { AppRouteRecord } from '@/types/router'
+import type { AppRouteRecord } from '@/types/router'
 
 /**
  * 运行概览：进入应用后的首屏，汇总容器、授权与任务状态。
@@ -14,7 +14,7 @@ export const dashboardRoutes: AppRouteRecord = {
   meta: {
     title: 'menus.dashboard.console',
     icon: 'ri:home-smile-2-line',
-    keepAlive: false,
+    keepAlive: true,
     // 首屏固定标签，避免被误关
     fixedTab: true
   }

@@ -1,4 +1,4 @@
-import { AppRouteRecord } from '@/types/router'
+import type { AppRouteRecord } from '@/types/router'
 
 /**
  * 设置：常规设置 + 访问控制。
@@ -12,6 +12,7 @@ export const settingsRoutes: AppRouteRecord = {
   component: '/settings/general',
   meta: {
     title: 'menus.settings.title',
+    keepAlive: true,
     icon: 'ri:settings-3-line'
   }
 }

@@ -1,4 +1,4 @@
-import { AppRouteRecord } from '@/types/router'
+import type { AppRouteRecord } from '@/types/router'
 
 /**
  * 网盘授权。
@@ -12,6 +12,7 @@ export const accountRoutes: AppRouteRecord = {
   component: '/account/pan',
   meta: {
     title: 'menus.account.pan',
+    keepAlive: true,
     icon: 'ri:cloud-line'
   }
 }
