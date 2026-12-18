@@ -155,9 +155,6 @@
         <ElFormItem label="阿里转存 115">
           <ElSwitch v-model="switches.ali2115" @change="saveSwitch('ali2115')" />
         </ElFormItem>
-        <ElFormItem label="TV Token 连接器">
-          <ElSwitch v-model="switches.tvTokenConnector" @change="saveSwitch('tvTokenConnector')" />
-        </ElFormItem>
       </ElForm>
     </GlassPanel>
   </div>
