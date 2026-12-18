@@ -16,6 +16,7 @@ import {
   ALIST_ACTIONS,
   alistAction,
   alistLogs,
+  isTvConnectorRequired,
   readTvTokenSwitch,
   tvConnectorAction,
   tvConnectorStatus,
@@ -23,6 +24,7 @@ import {
   applyTvTokenConnector,
   probeDocker,
   readAlistImage,
+  tvTokenUrlFor,
   writeAlistImage,
 } from '../docker/manager.mjs'
 import { cancelTask, cleanupArchive, createTask, getTask, invalidateExtractedMarkers, listTasks, packagesStatus, packagesStatusWithMeta } from '../tasks/engine.mjs'
@@ -543,7 +545,7 @@ export function registerRoutes(router) {
     requireAdmin(user)
     tvConnectorSessions.delete(params.id)
     // 连接器不是常驻需求：用户没开「启用连接器」就停掉
-    if (readTvTokenSwitch() !== true) {
+    if (readTvTokenSwitch() !== true && !isTvConnectorRequired()) {
       try {
         await tvConnectorAction('stop')
       }
@@ -559,8 +561,18 @@ export function registerRoutes(router) {
     if (result.status === 'success') {
       const sessionInfo = tvConnectorSessions.get(params.id)
       tvConnectorSessions.delete(params.id)
-      // 连接器不是常驻需求：未开启开关时，扫码完成即停
-      if (readTvTokenSwitch() !== true) {
+      /*
+       * 扫码成功后确认换取地址：
+       * 连接器在跑就写容器可达的内网地址，它才是 TV token 的可用换取决口；
+       * 公共 alipan-tv-token.pages.dev 在 NAS 上可能不可达，只作兜底。
+       */
+      const connector = await tvConnectorStatus()
+      if (connector.running) {
+        const local = tvTokenUrlFor(readAlistImage())
+        writeFileSync(join(configDir, 'open_tv_token_url.txt'), `${local}\n`, { mode: 0o644 })
+      }
+      // 连接器不是常驻需求：未开启开关且地址不是本地连接器时，扫码完成即停
+      if (readTvTokenSwitch() !== true && !isTvConnectorRequired()) {
         try {
           await tvConnectorAction('stop')
         }

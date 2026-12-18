@@ -242,6 +242,7 @@ export async function fetchScanEntries(mediaBase, paths, onProgress) {
   // 用测速选出的镜像，而不是写死一个域名：镜像可达性差异很大
   const source = await resolveMirror()
   const entries = []
+  const failures = []
   const visited = new Set()
   const queue = paths.map(path => ({ dir: path.replace(/\/+$/, ''), depth: 0 }))
 
@@ -265,7 +266,10 @@ export async function fetchScanEntries(mediaBase, paths, onProgress) {
     for (let index = 0; index < results.length; index += 1) {
       const result = results[index]
       const current = batch[index]
-      if (!result.ok) return { ok: false, reason: result.reason, entries }
+      if (!result.ok) {
+        failures.push(result.reason)
+        continue
+      }
       pages += 1
       if (pages > MAX_PAGES) {
         return { ok: false, reason: `目录数量超过 ${MAX_PAGES}，请改选更具体的子目录`, entries }
@@ -284,7 +288,7 @@ export async function fetchScanEntries(mediaBase, paths, onProgress) {
     }
   }
 
-  return { ok: true, entries, total: entries.length }
+  return { ok: true, entries, failures, total: entries.length }
 }
 
 /**
@@ -296,21 +300,27 @@ export async function fetchScanEntries(mediaBase, paths, onProgress) {
  */
 async function fetchDirectory(source, dir) {
   const url = new URL(`${encodeDirPath(dir)}/`, source).toString()
-  let html
-  try {
-    const response = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; fn-xiaoya-native)' },
-      signal: AbortSignal.timeout(20_000),
-    })
-    if (!response.ok) {
-      return { ok: false, reason: `拉取 ${dir} 失败（HTTP ${response.status}）`, files: [], dirs: [] }
+  let lastError = ''
+  // 镜像偶发超时很常见：重试一次再判定失败，避免整棵树因单个目录中断
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; fn-xiaoya-native)' },
+        signal: AbortSignal.timeout(20_000),
+      })
+      if (!response.ok) {
+        lastError = `HTTP ${response.status}`
+      }
+      else {
+        return { ok: true, ...parseDirectoryListing(await response.text(), dir) }
+      }
     }
-    html = await response.text()
+    catch (error) {
+      lastError = error instanceof Error ? error.message : String(error)
+    }
+    await new Promise(resolve => setTimeout(resolve, 800))
   }
-  catch (error) {
-    return { ok: false, reason: `拉取 ${dir} 失败：${error.message}`, files: [], dirs: [] }
-  }
-  return { ok: true, ...parseDirectoryListing(html, dir) }
+  return { ok: false, reason: `拉取 ${dir} 失败：${lastError}`, files: [], dirs: [] }
 }
 
 /**

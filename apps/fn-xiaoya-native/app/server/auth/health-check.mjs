@@ -16,7 +16,7 @@
  * 除了阿里云盘会在刷新时回写新 token（与上游一致，避免 token 轮换后失效），
  * 其余检测不修改任何配置。
  */
-import { readSecret } from '../config/store.mjs'
+import { readConfig, readSecret } from '../config/store.mjs'
 import { readOpenTokenMode, TV_TOKEN_ENDPOINT } from './tv-token.mjs'
 
 /** 上游 UA：部分接口对默认 UA 会直接拒绝 */
@@ -156,8 +156,13 @@ async function checkOpenToken() {
    */
   const tvMode = readOpenTokenMode() === 'tv'
   const isTvEndpoint = tvMode || /:34278\/oauth\/alipan\/token|aliyuntvtoken/.test(configured)
+  /*
+   * 实际换取地址以容器读的文件为准：TV 扫码成功后可能写的是本地连接器
+   * （公共 TV 服务在部分 NAS 上不可达），不能硬编码公共地址。
+   */
+  const configuredUrl = readConfig().values?.tvTokenUrl || TV_TOKEN_ENDPOINT
   const tvEndpoint = tvMode
-    ? TV_TOKEN_ENDPOINT
+    ? hostProbeUrl(configuredUrl)
     : (isTvEndpoint ? hostProbeUrl(configured) : '')
   const publicEndpoint = secret('opentokenUrl') || 'http://auth.xiaoya.pro/api/ali_open/refresh'
 

@@ -172,7 +172,11 @@ async function runSync(mediaBase, config) {
     }
 
     const entries = scan.entries
+    const failures = Array.isArray(scan.failures) ? scan.failures : []
     log(`共发现 ${entries.length} 个条目`)
+    if (failures.length > 0) {
+      log(`有 ${failures.length} 个目录拉取失败，已跳过；首个原因：${failures[0]}`)
+    }
     if (entries.length === 0) {
       /*
        * 扫描成功但没有任何文件：多半是选中的目录只有子目录，或镜像
@@ -182,7 +186,9 @@ async function runSync(mediaBase, config) {
         status: 'failed',
         stage: 'failed',
         finishedAt: Date.now(),
-        message: `目录「${config.paths.join('、')}」下没有可同步的元数据文件`,
+        message: failures.length > 0
+          ? `扫描失败：${failures[0]}`
+          : `目录「${config.paths.join('、')}」下没有可同步的元数据文件`,
       })
       log('扫描结束但没有可同步文件，请确认目录选择')
       return

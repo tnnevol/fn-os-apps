@@ -294,6 +294,20 @@ export function readTvTokenSwitch() {
   }
 }
 
+/**
+ * TV 连接器是否真的必要。
+ *
+ * 只有「TV 模式 + 换取地址指向本地连接器」时才需要常驻；TV 模式如果写的是
+ * 公共 alipan-tv-token.pages.dev，连接器只是临时扫码用，扫完即可停。
+ *
+ * @returns {boolean} 是否需要常驻连接器
+ */
+export function isTvConnectorRequired() {
+  if (readOpenTokenMode() !== 'tv') return false
+  const endpoint = readFileIfExists(join(configDir, 'open_tv_token_url.txt'))
+  return /:34278\/oauth\/alipan\/token|aliyuntvtoken/.test(endpoint)
+}
+
 /** 读取「是否暴露 Emby 端口」开关。 */
 function readEmbyPortsSwitch() {
   try {
@@ -382,7 +396,7 @@ export async function applyTvTokenConnector(enabled) {
    * TV 扫码模式下，连接器开关不应改写换取地址：TV 地址是用户扫码换来的，
    * 被切回公共桥会让 115 转存立刻失效。
    */
-  if (!enabled && readOpenTokenMode() === 'tv') {
+  if (!enabled && isTvConnectorRequired()) {
     return { message: '当前使用 TV Token 换取地址，已保持不动' }
   }
   if (enabled) {
@@ -799,10 +813,21 @@ export async function alistAction(action) {
     case 'stop':
       await runCompose('stop')
       return { action, message: '小雅已停止' }
-    case 'restart':
+    case 'restart': {
       await ensureTvTokenEndpoint({ probe: probeTvToken })
+      const current = await alistStatus()
+      /*
+       * 容器不存在（升级时被旧版卸载回调删掉）或在停止状态时，
+       * `compose restart` 不会创建它，却可能返回成功。此时改为 up -d，
+       * 否则用户点了「重启」看到的还是「未创建」。
+       */
+      if (!current.exists || !current.running) {
+        await runCompose('up', ['-d'], { timeoutMs: 600_000 })
+        return { action, message: current.exists ? '小雅已重启' : '小雅已创建并启动' }
+      }
       await runCompose('restart')
       return { action, message: '小雅已重启' }
+    }
     case 'update': {
       ensureDockerAddress(localAddress())
       await runCompose('pull', [], { timeoutMs: 600_000 })
