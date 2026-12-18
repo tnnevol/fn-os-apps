@@ -199,3 +199,4 @@ lastVerified: 2026-12-15
 | 2026-12-18 | SDK 环境判断统一使用 `sdk.isWeb`/`sdk.isStandaloneWeb`：iframe(isWeb=true,standalone=false)、NAS App(isWeb=false,standalone=false)、独立 Web(true,true)，移除 window.parent 判断 |
 | 2026-12-18 | 元数据包行「更多」下拉入口不再禁用；有任务时只禁用下拉内选项，入口仍可打开查看 |
 | 2026-12-18 | 修复续传任务卡在「开始执行」：续传不再先读取整个旧分片补哈希，直接进入下载；续传完成标记未整包校验，取消可在下载阶段生效 |
+| 2026-12-18 | JS SDK 环境判断优先看 isWeb：isWeb=false 一律按 NAS App 宿主处理，即使 standalone 标志异常；openFileManager/showFileDetails 加 15s 超时，避免按钮无反馈 |

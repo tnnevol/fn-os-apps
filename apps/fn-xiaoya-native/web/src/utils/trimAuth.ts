@@ -55,7 +55,7 @@ async function getSdk(): Promise<TrimApp | null> {
       // 之前这里把异常直接抛到外层 catch，结果在 NAS iframe 里报
       // 「当前环境无法加载飞牛 SDK」——但 SDK 实例已经构造成功，
       // openFileManager 仍然可用。握手失败只影响是否等得到结论，
-      // 是否独立浏览器交给 resolveStandalone() 用 iframe 事实判断。
+      // 是否独立浏览器交给 resolveStandalone() 按 SDK isWeb/isStandaloneWeb 判断。
       let readyOk = false
       try {
         await withTimeout(sdk.ready(), 9_000)
@@ -140,6 +140,32 @@ export function getSdkEnvironment(sdk: TrimApp): {
 }
 
 /**
+ * 给 SDK 页面调用加超时。
+ *
+ * NAS App 的 SDK 初始化可能卡在原生桥等待上；没有超时按钮会一直
+ * 无反馈。超时后按失败处理，由调用方给出提示并允许重试。
+ *
+ * @param promise SDK 调用
+ * @param ms 超时毫秒
+ * @returns 调用结果
+ */
+function withRejectTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('飞牛 SDK 调用超时，请重试')), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
+
+/**
  * 是否按「独立浏览器」处理。
  *
  * 只信 SDK 的 isStandaloneWeb：NAS App 即使没有 iframe 父窗口，
@@ -149,7 +175,8 @@ export function getSdkEnvironment(sdk: TrimApp): {
  * @returns 是否独立 Web
  */
 async function resolveStandalone(sdk: TrimApp): Promise<boolean> {
-  return sdk.isStandaloneWeb === true
+  // 只有 Web 环境且 standalone 才算独立浏览器；NAS App isWeb=false
+  return sdk.isWeb === true && sdk.isStandaloneWeb === true
 }
 
 /**
@@ -160,7 +187,7 @@ async function resolveStandalone(sdk: TrimApp): Promise<boolean> {
 export async function isHostAvailable(): Promise<boolean> {
   const sdk = await getSdk()
   if (sdk === null) return false
-  return sdk.isStandaloneWeb !== true
+  return !(sdk.isWeb === true && sdk.isStandaloneWeb === true)
 }
 
 /**
@@ -342,12 +369,12 @@ export async function openPathInFileManager(
   if (sdk === null) {
     return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
   }
-  // 只信 SDK 的 isStandaloneWeb；NAS App（非 iframe）同样不是独立 Web
-  if (sdk.isStandaloneWeb === true) {
+  // NAS App 的 isWeb=false，即使 standalone 标志异常也不能拦截
+  if (sdk.isWeb === true && sdk.isStandaloneWeb === true) {
     return { supported: false, reason: '请在飞牛桌面中打开本应用后再使用文件管理器' }
   }
   try {
-    await sdk.openFileManager(path)
+    await withRejectTimeout(sdk.openFileManager(path), 15_000)
     return { supported: true }
   } catch {
     /*
@@ -359,7 +386,7 @@ export async function openPathInFileManager(
       sdkPromise = null
       const fresh = await getSdk()
       if (fresh !== null) {
-        await fresh.openFileManager(path)
+        await withRejectTimeout(fresh.openFileManager(path), 15_000)
         return { supported: true }
       }
     } catch (retryError) {
@@ -391,19 +418,19 @@ export async function showPathDetails(
   if (sdk === null) {
     return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
   }
-  // 同上：只信 SDK 的 isStandaloneWeb
-  if (sdk.isStandaloneWeb === true) {
+  // 同上：NAS App（isWeb=false）不能被 standalone 标志误拦
+  if (sdk.isWeb === true && sdk.isStandaloneWeb === true) {
     return { supported: false, reason: '请在飞牛桌面中打开本应用后再查看文件详情' }
   }
   try {
-    await sdk.showFileDetails([path])
+    await withRejectTimeout(sdk.showFileDetails([path]), 15_000)
     return { supported: true }
   } catch {
     try {
       sdkPromise = null
       const fresh = await getSdk()
       if (fresh !== null) {
-        await fresh.showFileDetails([path])
+        await withRejectTimeout(fresh.showFileDetails([path]), 15_000)
         return { supported: true }
       }
     } catch (retryError) {
