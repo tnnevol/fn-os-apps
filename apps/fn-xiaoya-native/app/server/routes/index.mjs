@@ -25,6 +25,7 @@ import {
   applyTvTokenConnector,
   probeDocker,
   readAlistImage,
+  checkTvConnectorImageUpdate,
   composeAction,
   composeStatus,
   tvTokenUrlFor,
@@ -532,6 +533,8 @@ export function registerRoutes(router) {
    */
   /** TV 连接器状态与操作（独立于小雅主服务）。 */
   router.get('/api/tv/status', async () => ok(await tvConnectorStatus()))
+
+  router.get('/api/tv/image/check', async () => ok(await checkTvConnectorImageUpdate()))
 
   router.post('/api/tv/action', async ({ user, body }) => {
     requireAdmin(user)

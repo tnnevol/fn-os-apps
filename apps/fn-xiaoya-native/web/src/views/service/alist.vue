@@ -19,6 +19,7 @@
     fetchAlistImage,
     fetchAlistStatus,
     checkAlistImageUpdate,
+    checkTvConnectorImageUpdate,
     fetchComposeStatus,
     fetchTvConnectorStatus,
     tvConnectorAction,
@@ -38,6 +39,8 @@
   const tvStatus = ref<TvConnectorStatus | null>(null)
   const tvActing = ref(false)
   const compose = ref<ComposeStatus | null>(null)
+  const tvImageCheck = ref<AlistImageCheck | null>(null)
+  const checkingTvImage = ref(false)
   const composeActing = ref(false)
   /** 地址信息：用于拼小雅面板的直达链接 */
   const addresses = ref<AddressInfo | null>(null)
@@ -70,12 +73,6 @@
     }
     return '优先走网关；下拉可选直连地址'
   })
-
-  /** 点主按钮：默认打开网关入口。 */
-  function openFirst() {
-    const first = openEntries.value[0]
-    if (first) window.open(first.url, '_blank', 'noopener,noreferrer')
-  }
 
   /** 下拉选择某个入口。 */
   function openEntry(key: string) {
@@ -147,6 +144,19 @@
     }
   }
 
+  /** 检测 TV 连接器镜像版本。 */
+  async function checkTvImage() {
+    checkingTvImage.value = true
+    try {
+      const res = await checkTvConnectorImageUpdate()
+      tvImageCheck.value = res.data
+    } catch {
+      tvImageCheck.value = null
+    } finally {
+      checkingTvImage.value = false
+    }
+  }
+
   /** 「更新」是否可用：必须确认存在新版本。 */
   const updateAvailable = computed(() => imageCheck.value?.updateAvailable === true)
   /** 更新按钮禁用原因，作为悬浮提示。 */
@@ -168,12 +178,13 @@
   }
 
   /** TV 连接器启停。 */
-  async function actTv(action: 'start' | 'stop' | 'restart') {
+  async function actTv(action: 'start' | 'stop' | 'restart' | 'update') {
     tvActing.value = true
     try {
       const res = await tvConnectorAction(action)
       ElMessage.success(res.data.message)
       await Promise.all([loadTv(), loadCompose()])
+      if (action === 'update') await checkTvImage()
     } finally {
       tvActing.value = false
     }
@@ -190,6 +201,14 @@
       acting.value = false
     }
   }
+
+  const tvUpdateAvailable = computed(() => tvImageCheck.value?.updateAvailable === true)
+  const tvUpdateHint = computed(() => {
+    if (tvImageCheck.value === null) return '正在检测镜像版本'
+    if (!tvImageCheck.value.checked) return tvImageCheck.value.reason || '无法检测镜像版本'
+    if (!tvImageCheck.value.updateAvailable) return '当前已是最新镜像'
+    return '发现新镜像，点击更新'
+  })
 
   /** TV 连接器状态映射到通用容器卡片。 */
   const tvCardStatus = computed(() =>
@@ -216,91 +235,55 @@
     void loadTv()
     void loadCompose()
     void checkImage()
+    void checkTvImage()
   })
 </script>
 
 <template>
   <div class="alist">
-    <ContainerStatusCard title="运行状态" :status="status" :image="image">
-      <template #header>
-        <ElButton size="small" :loading="loading" @click="load()"> 刷新 </ElButton>
-      </template>
+    <ContainerStatusCard
+      title="运行状态"
+      :status="status"
+      :image="image"
+      show-refresh
+      show-open
+      show-start
+      show-stop
+      show-restart
+      show-update
+      :open-entries="openEntries"
+      :open-hint="openHint"
+      :update-available="updateAvailable"
+      :update-hint="updateHint"
+      :update-loading="acting || checkingImage"
+      @refresh="load"
+      @start="act('start')"
+      @stop="act('stop')"
+      @restart="act('restart')"
+      @update="act('update')"
+      @open="openEntry"
+    />
 
-      <template #actions>
-        <ElButton
-          type="primary"
-          :loading="acting"
-          :disabled="status?.running"
-          @click="act('start')"
-        >
-          启动
-        </ElButton>
-        <ElButton :loading="acting" :disabled="!status?.running" @click="act('stop')">
-          停止
-        </ElButton>
-        <ElDropdown
-          split-button
-          type="primary"
-          :disabled="!openEntries.length"
-          @click="openFirst"
-          @command="openEntry"
-        >
-          <span class="alist__open-label">打开</span>
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem v-for="item in openEntries" :key="item.key" :command="item.key">
-                {{ item.label }}
-              </ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
-        <ElButton :loading="acting" :disabled="!status?.exists" @click="act('restart')">
-          重启
-        </ElButton>
-        <ElTooltip :content="updateHint" placement="top">
-          <span>
-            <ElButton
-              :loading="acting || checkingImage"
-              :disabled="!updateAvailable"
-              :title="updateHint"
-              @click="act('update')"
-            >
-              更新
-            </ElButton>
-          </span>
-        </ElTooltip>
-        <span class="alist__open-hint">{{ openHint }}</span>
-      </template>
-    </ContainerStatusCard>
-
-    <ContainerStatusCard title="TV 连接器" :status="tvCardStatus" :image="tvStatus?.image">
-      <template #header>
-        <ElButton size="small" :loading="tvActing" @click="loadTv"> 刷新 </ElButton>
-      </template>
-
-      <template #actions>
-        <ElButton
-          v-if="!tvStatus?.running"
-          size="small"
-          type="primary"
-          :loading="tvActing"
-          @click="actTv('start')"
-        >
-          启动
-        </ElButton>
-        <template v-else>
-          <ElButton size="small" :loading="tvActing" @click="actTv('restart')"> 重启 </ElButton>
-          <ElButton
-            v-if="!tvStatus?.required"
-            size="small"
-            :loading="tvActing"
-            @click="actTv('stop')"
-          >
-            停止
-          </ElButton>
-        </template>
-      </template>
-    </ContainerStatusCard>
+    <ContainerStatusCard
+      title="TV 连接器"
+      :status="tvCardStatus"
+      :image="tvStatus?.image"
+      show-refresh
+      show-start
+      show-stop
+      show-restart
+      show-update
+      :stop-disabled="tvStatus?.required === true"
+      stop-disabled-hint="TV Token 依赖连接器刷新，不能单独停止"
+      :update-available="tvUpdateAvailable"
+      :update-hint="tvUpdateHint"
+      :update-loading="tvActing || checkingTvImage"
+      @refresh="loadTv"
+      @start="actTv('start')"
+      @stop="actTv('stop')"
+      @restart="actTv('restart')"
+      @update="actTv('update')"
+    />
 
     <GlassPanel title="Compose 容器">
       <template #header>

@@ -194,8 +194,8 @@ export async function tvConnectorStatus() {
  * @returns {Promise<{action: string, message: string}>} 结果
  */
 export async function tvConnectorAction(action) {
-  if (!['start', 'stop', 'restart'].includes(action)) {
-    throw badRequest(`不支持的操作：${action}`, '仅支持启动、停止、重启')
+  if (!['start', 'stop', 'restart', 'update'].includes(action)) {
+    throw badRequest(`不支持的操作：${action}`, '仅支持启动、停止、重启、更新')
   }
   if (action === 'stop' && isTvConnectorRequired()) {
     throw conflict(
@@ -217,6 +217,12 @@ export async function tvConnectorAction(action) {
   if (action === 'stop') {
     await runCompose('rm', ['-s', '-f', TV_TOKEN_SERVICE], { timeoutMs: 120_000 })
     return { action, message: 'TV 连接器已停止' }
+  }
+  if (action === 'update') {
+    await migrateLegacyTvProject()
+    await runCompose('pull', [TV_TOKEN_SERVICE], { timeoutMs: 600_000 })
+    await runCompose('up', ['-d', '--force-recreate', TV_TOKEN_SERVICE], { timeoutMs: 600_000 })
+    return { action, message: 'TV 连接器已更新' }
   }
   await runCompose('restart', [TV_TOKEN_SERVICE], { timeoutMs: 180_000 })
   return { action, message: 'TV 连接器已重启' }
@@ -709,9 +715,13 @@ export async function probeDocker() {
  * @returns {Promise<{checked: boolean, updateAvailable: boolean, image: string, localDigest: string|null, remoteDigest: string|null, reason: string}>} 检测结果
  */
 export async function checkAlistImageUpdate() {
-  const image = readAlistImage()
+  return checkAlistImageUpdateForImage(readAlistImage())
+}
+
+/** 通用镜像检测；保留对外包装用于小雅与 TV。 */
+async function checkAlistImageUpdateForImage(image) {
   try {
-    return await checkAlistImageUpdateInner(image)
+    return await checkImageUpdateForImage(image)
   }
   catch (error) {
     return {
@@ -731,7 +741,7 @@ export async function checkAlistImageUpdate() {
  * @param {string} image 镜像名
  * @returns {Promise<object>} 检测结果
  */
-async function checkAlistImageUpdateInner(image) {
+async function checkImageUpdateForImage(image) {
   const localInspect = await runDocker(['image', 'inspect', image], { timeoutMs: 4_000 })
   if (localInspect.code !== 0) {
     // 本地没有镜像：首次启动会拉取，视为需要更新
@@ -808,6 +818,15 @@ async function checkAlistImageUpdateInner(image) {
     remoteDigest,
     reason: '',
   }
+}
+
+/**
+ * 检测 TV 连接器镜像是否有新版本。
+ *
+ * @returns {Promise<object>} 检测结果
+ */
+export async function checkTvConnectorImageUpdate() {
+  return checkAlistImageUpdateForImage(TV_TOKEN_IMAGE)
 }
 
 /**

@@ -621,11 +621,15 @@ export interface TvConnectorStatus {
   required?: boolean
 }
 
+export function checkTvConnectorImageUpdate() {
+  return request.get<ApiEnvelope<AlistImageCheck>>({ url: '/api/tv/image/check' })
+}
+
 export function fetchTvConnectorStatus() {
   return request.get<ApiEnvelope<TvConnectorStatus>>({ url: '/api/tv/status' })
 }
 
-export function tvConnectorAction(action: 'start' | 'stop' | 'restart') {
+export function tvConnectorAction(action: 'start' | 'stop' | 'restart' | 'update') {
   return request.post<ApiEnvelope<{ action: string; message: string }>>({
     url: '/api/tv/action',
     data: { action }
