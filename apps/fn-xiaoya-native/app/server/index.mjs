@@ -11,6 +11,7 @@ import { serveStatic } from './http/static.mjs'
 import { registerRoutes } from './routes/index.mjs'
 import { ensureDirs, gatewaySocket, isDev } from './paths.mjs'
 import { loadTasks } from './tasks/engine.mjs'
+import { startExistingContainers, stopExistingContainers } from './docker/manager.mjs'
 
 /** 启动服务。 */
 async function main() {
@@ -39,6 +40,27 @@ async function main() {
     chmodSync(gatewaySocket, 0o600)
     console.log(`[fn-xiaoya-native] 已监听网关套接字：${gatewaySocket}`)
   })
+}
+
+let stopping = false
+
+/** FPK 应用停止：停掉本项目所有已运行容器后退出 Node。 */
+async function shutdown(signal) {
+  if (stopping) return
+  stopping = true
+  console.log(`[fn-xiaoya-native] 收到 ${signal}，停止所有容器...`)
+  try {
+    await stopExistingContainers()
+  }
+  catch (error) {
+    console.error('[fn-xiaoya-native] 停止容器失败：', error)
+  }
+  process.exit(0)
+}
+
+if (!isDev) {
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
 }
 
 main().catch((error) => {

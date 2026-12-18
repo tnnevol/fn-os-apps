@@ -138,7 +138,6 @@ services:
   alist:
     image: ${image}
     container_name: ${alistContainer}
-    restart: unless-stopped
     ports:
 ${portLines}
     volumes:
@@ -157,7 +156,6 @@ ${portLines}
   aliyuntvtoken:
     image: ${TV_TOKEN_IMAGE}
     container_name: ${TV_TOKEN_CONTAINER}
-    restart: unless-stopped
     ports:
 ${tvPortLine}
     environment:
@@ -1136,4 +1134,45 @@ export async function composeAction(action) {
   // down 不传 -v：只删容器与网络，用户数据卷/目录保留
   await runCompose('down', ['--remove-orphans'], { timeoutMs: 180_000 })
   return { action, message: '所有容器已清除，数据目录保留' }
+}
+
+
+/**
+ * 应用启动时只启动「已经创建」的容器。
+ *
+ * 不调用 compose up：那会在容器缺失时自动创建新容器。这里先查项目
+ * 内已有容器，只对非 running 的已有容器执行 docker start。
+ *
+ * @returns {Promise<void>}
+ */
+export async function startExistingContainers() {
+  // 重新生成 compose（不含 restart: unless-stopped），但绝不 up 创建容器
+  writeCompose(readAlistImage())
+  const status = await composeStatus()
+  const all = status.containers.map(item => item.name)
+  const names = status.containers.filter(item => !item.running).map(item => item.name)
+  if (all.length === 0) return
+  // 旧版本 compose 里的 unless-stopped 会随 Docker 服务自动拉起；
+  // 改为由 FPK 应用维护生命周期后，先去掉已有容器的重启策略。
+  try {
+    await runDocker(['update', '--restart=no', ...all], { timeoutMs: 30_000 })
+  }
+  catch {
+    // 策略更新失败不阻断容器启动
+  }
+  if (names.length > 0) await runDocker(['start', ...names], { timeoutMs: 120_000 })
+}
+
+/**
+ * 应用停止时停止本项目所有已运行容器。
+ *
+ * 只 stop 已有容器，不执行 compose down/up，绝不创建或删除容器。
+ *
+ * @returns {Promise<void>}
+ */
+export async function stopExistingContainers() {
+  const status = await composeStatus()
+  const names = status.containers.filter(item => item.running).map(item => item.name)
+  if (names.length === 0) return
+  await runDocker(['stop', '--time', '3', ...names], { timeoutMs: 120_000 })
 }

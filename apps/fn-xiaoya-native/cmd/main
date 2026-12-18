@@ -26,6 +26,20 @@ find_orphans() {
     pgrep -f "^${NODE_BIN_DIR}/node ${SERVER_ENTRY}$" 2>/dev/null || true
 }
 
+# 兜底停止本应用 compose 项目内的容器。
+# Node 收到 SIGTERM 也会停容器，这里保证 Node 已崩溃/被 KILL 时应用停止
+# 仍然不会把容器留在后台。
+stop_containers() {
+    command -v docker >/dev/null 2>&1 || return 0
+    ids=$(docker ps -q --filter label=com.docker.compose.project=fn-xiaoya-native 2>/dev/null || true)
+    if [ -n "${ids}" ]; then
+        log_msg "Stopping containers ..."
+        # shellcheck disable=SC2086
+        docker stop --time 3 ${ids} >>"${LOG_FILE}" 2>&1 || true
+    fi
+    return 0
+}
+
 # 关闭后端并清理 Socket 与 PID 文件
 stop_process() {
     log_msg "Stopping server ..."
@@ -54,6 +68,8 @@ stop_process() {
         log_msg "cleaning orphan pid=${pid}"
         kill -TERM "${pid}" 2>>"${LOG_FILE}" || true
     done
+
+    stop_containers
 
     # Socket 不清理会让下次 listen 报地址被占用
     rm -f "${TRIM_APPDEST}/app.sock"
