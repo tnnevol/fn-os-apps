@@ -569,11 +569,17 @@ export function createTask(input) {
   const pkg = packageByName.get(pkgName)
   if (pkg === undefined) throw badRequest(`未知元数据包：${String(pkgName)}`, '请从列表中选择元数据包')
 
-  if (runningId !== null) {
-    const current = tasks.get(runningId)
+  /*
+   * 同一时间仍只执行一个任务，但允许把其它包加入队列。
+   * 只有同一元数据包已有排队/运行中的任务时才拒绝，避免重复点击。
+   */
+  const samePackageTask = [...tasks.values()].find(
+    item => item.package === pkg.name && (item.status === 'running' || item.status === 'pending'),
+  )
+  if (samePackageTask !== undefined) {
     throw conflict(
-      `已有任务正在运行：${current?.label ?? ''}`,
-      '同一时间只允许一个元数据任务，请等待当前任务完成或先取消',
+      `该元数据包已有任务：${samePackageTask.label ?? pkg.label}`,
+      '请等待该包的任务完成，或在任务列表中取消后再试',
     )
   }
 
@@ -624,7 +630,11 @@ export function createTask(input) {
   persist()
   // 让创建请求先返回，任务在下一个微任务开始，避免请求被长任务拖住
   queueMicrotask(() => {
-    void runTask(task)
+    if (runningId === null) void runTask(task)
+    else {
+      patch(task, { status: 'pending', stage: 'queued', message: '已排队，等待前一个任务完成' })
+      log(task, '已加入队列，等待前一个任务完成')
+    }
   })
   return summary(task)
 }
@@ -635,6 +645,12 @@ export function cancelTask(id) {
   if (task === undefined) throw notFound('任务不存在', '请刷新任务列表')
   if (task.status !== 'running' && task.status !== 'pending') {
     throw conflict('任务已结束，无法取消', '请刷新任务列表')
+  }
+  if (task.status === 'pending') {
+    // 排队中的任务尚未占用 Docker/网络，直接落成取消并让出位置
+    patch(task, { status: 'cancelled', stage: 'cancelled', message: '任务已取消', finishedAt: Date.now() })
+    log(task, '已取消排队任务')
+    return summary(task)
   }
   cancelRequests.add(id)
   log(task, '收到取消请求，将在当前阶段结束后停止')
@@ -660,7 +676,10 @@ function removeArchive(pkgName) {
 
 /** 面板手动删除压缩包。 */
 export function cleanupArchive(pkgName) {
-  if (runningId !== null) throw conflict('有任务正在运行', '请等待任务结束后再删除压缩包')
+  const active = [...tasks.values()].find(
+    item => item.package === pkgName && (item.status === 'running' || item.status === 'pending'),
+  )
+  if (active !== undefined) throw conflict('该包有任务正在执行或排队', '请等待任务结束后再删除压缩包')
   return { removed: removeArchive(pkgName) }
 }
 
@@ -721,6 +740,11 @@ async function runTask(task) {
   finally {
     runningId = null
     persist()
+    // 队列中还有任务则继续执行下一个
+    const next = [...tasks.values()]
+      .filter(item => item.status === 'pending')
+      .sort((a, b) => a.createdAt - b.createdAt)[0]
+    if (next !== undefined) queueMicrotask(() => void runTask(next))
   }
 }
 

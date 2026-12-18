@@ -14,7 +14,7 @@
 -->
 
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onMounted, onUnmounted, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { MoreFilled } from '@element-plus/icons-vue'
@@ -51,7 +51,8 @@
   const mediaRoot = ref('')
   /** 元数据页标签：包管理 / 同步 */
   const activeTab = ref('packages')
-  const busy = ref(false)
+  /** 当前有排队/运行任务的包名；只禁用对应行的操作 */
+  const busyPackages = ref<Set<string>>(new Set())
   /**
    * 元数据目录是否已授权。
    *
@@ -98,12 +99,29 @@
     ])
     if (dirRes.data) mediaRoot.value = dirRes.data.data.path ?? ''
     if (packageRes.data) packages.value = packageRes.data.data.packages
-    if (taskRes.data) {
-      // 有任务在跑时禁用所有创建按钮，避免用户反复点击拿到 409
-      busy.value = taskRes.data.data.tasks.some(
-        (t) => t.status === 'running' || t.status === 'pending'
-      )
+    if (taskRes.data) applyTaskBusy(taskRes.data.data.tasks)
+  }
+
+  /** 根据任务列表更新行级禁用状态。 */
+  function applyTaskBusy(tasks: Array<{ package: string; status: string }>) {
+    busyPackages.value = new Set(
+      tasks.filter((t) => t.status === 'running' || t.status === 'pending').map((t) => t.package)
+    )
+  }
+
+  /** 定时同步任务状态：任务结束后按钮及时恢复，不用等手动刷新。 */
+  async function refreshTaskBusy() {
+    try {
+      const res = await fetchTasks()
+      applyTaskBusy(res.data.tasks)
+    } catch {
+      // 后台刷新失败不打断页面
     }
+  }
+
+  /** 某一行是否有任务占用。 */
+  function isPackageBusy(row: MetadataPackage): boolean {
+    return busyPackages.value.has(row.name)
   }
 
   async function submit(row: MetadataPackage, type: string, restart = false) {
@@ -171,8 +189,15 @@
     }
   }
 
+  let busyTimer: ReturnType<typeof setInterval> | undefined
+
   onMounted(() => {
     void load()
+    busyTimer = setInterval(() => void refreshTaskBusy(), 5_000)
+  })
+
+  onUnmounted(() => {
+    if (busyTimer !== undefined) clearInterval(busyTimer)
   })
 </script>
 
@@ -269,7 +294,7 @@
                   v-if="row.incomplete"
                   size="small"
                   type="primary"
-                  :disabled="busy"
+                  :disabled="isPackageBusy(asPackage(row))"
                   :loading="submitting === `${row.name}:download_extract`"
                   title="从断点继续下载并解压"
                   @click="submit(asPackage(row), 'download_extract')"
@@ -280,7 +305,7 @@
                   v-else-if="row.downloaded && !row.extracted"
                   size="small"
                   type="primary"
-                  :disabled="busy"
+                  :disabled="isPackageBusy(asPackage(row))"
                   :loading="submitting === `${row.name}:extract`"
                   title="解压已下载的压缩包"
                   @click="submit(asPackage(row), 'extract')"
@@ -291,7 +316,7 @@
                   v-else
                   size="small"
                   type="primary"
-                  :disabled="busy"
+                  :disabled="isPackageBusy(asPackage(row))"
                   :loading="submitting === `${row.name}:download_extract`"
                   :title="row.downloaded ? '重新下载并解压' : '下载并解压'"
                   @click="submit(asPackage(row), 'download_extract', row.downloaded)"
@@ -302,7 +327,7 @@
                   size="small"
                   type="danger"
                   plain
-                  :disabled="busy || (!row.downloaded && !row.incomplete)"
+                  :disabled="isPackageBusy(asPackage(row)) || (!row.downloaded && !row.incomplete)"
                   title="删除压缩包"
                   @click="remove(asPackage(row))"
                 >
@@ -310,10 +335,15 @@
                 </ElButton>
                 <ElDropdown
                   trigger="click"
-                  :disabled="busy"
+                  :disabled="isPackageBusy(asPackage(row))"
                   @command="(cmd: string) => onMore(row, cmd)"
                 >
-                  <ElButton size="small" text :disabled="busy" class="packages__more">
+                  <ElButton
+                    size="small"
+                    text
+                    :disabled="isPackageBusy(asPackage(row))"
+                    class="packages__more"
+                  >
                     <ElIcon><MoreFilled /></ElIcon>
                   </ElButton>
                   <template #dropdown>
