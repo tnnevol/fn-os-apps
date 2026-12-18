@@ -381,6 +381,50 @@ export async function openPathInFileManager(
   }
 }
 
+/**
+ * 用系统页面查看文件详情。
+ *
+ * 文件不应该用 openFileManager（那是「进入所在目录」），详情页才能看到
+ * 大小、权限、路径等宿主信息；打开方式交给系统按文件类型处理。
+ *
+ * @param {string} path 宿主机绝对路径
+ * @returns {Promise<{supported: boolean, reason?: string}>} 是否成功调用
+ */
+export async function showPathDetails(
+  path: string
+): Promise<{ supported: boolean; reason?: string }> {
+  if (typeof path !== 'string' || path === '') {
+    return { supported: false, reason: '路径为空' }
+  }
+  const sdk = await getSdk()
+  if (sdk === null) {
+    return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
+  }
+  const standalone = await resolveStandalone(sdk)
+  if (standalone) {
+    return { supported: false, reason: '请在飞牛桌面中打开本应用后再查看文件详情' }
+  }
+  try {
+    await sdk.showFileDetails([path])
+    return { supported: true }
+  } catch {
+    try {
+      sdkPromise = null
+      const fresh = await getSdk()
+      if (fresh !== null) {
+        await fresh.showFileDetails([path])
+        return { supported: true }
+      }
+    } catch (retryError) {
+      return {
+        supported: false,
+        reason: retryError instanceof Error ? retryError.message : String(retryError)
+      }
+    }
+    return { supported: false, reason: '无法连接飞牛宿主，请刷新页面后重试' }
+  }
+}
+
 /** 供测试与排查：清空 SDK 缓存，下次重新握手。 */
 export function resetTrimSdk(): void {
   sdkPromise = null

@@ -12,7 +12,7 @@
   import { onMounted, ref } from 'vue'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { Document, Folder, MoreFilled } from '@element-plus/icons-vue'
-  import { openPathInFileManager } from '@/utils/trimAuth'
+  import { openPathInFileManager, showPathDetails } from '@/utils/trimAuth'
   import {
     createMediaFolder,
     deleteMediaEntry,
@@ -30,9 +30,17 @@
    * 用户不必再自己一层层找。
    */
   async function openEntry(entry: MediaEntry) {
-    const result = await openPathInFileManager(entry.path)
+    /*
+     * 目录：进入它在 NAS 文件管理器中的位置；
+     * 文件：打开系统详情页。文件用 openFileManager 只会定位到父目录，
+     * 看不到详情，也不符合「打开文件」的预期。
+     */
+    const result =
+      entry.type === 'dir'
+        ? await openPathInFileManager(entry.path)
+        : await showPathDetails(entry.path)
     if (!result.supported) {
-      ElMessage.warning(result.reason ?? `无法打开文件管理器：${entry.path}`)
+      ElMessage.warning(result.reason ?? `无法打开：${entry.path}`)
     }
   }
 
@@ -43,6 +51,8 @@
 
   const dialog = ref(false)
   const dialogMode = ref<'create' | 'rename'>('create')
+  /** 新建文件夹的目标父目录（顶栏=当前目录，行内=该行文件夹） */
+  const dialogParent = ref('')
   const dialogName = ref('')
   const submitting = ref(false)
   const renaming = ref<MediaEntry | null>(null)
@@ -87,8 +97,9 @@
     void load(path)
   }
 
-  function openCreate() {
+  function openCreate(parent = current.value) {
     dialogMode.value = 'create'
+    dialogParent.value = parent
     dialogName.value = ''
     renaming.value = null
     dialog.value = true
@@ -101,7 +112,10 @@
    */
   function onMore(raw: unknown, command: string) {
     if (command === 'create') {
-      openCreate()
+      // 行内新建：在该行文件夹内部创建，而不是当前层级
+      const entry = asEntry(raw)
+      if (entry.type !== 'dir') return
+      openCreate(entry.path)
       return
     }
     if (command === 'rename') openRename(asEntry(raw))
@@ -123,10 +137,11 @@
     submitting.value = true
     try {
       if (dialogMode.value === 'create') {
-        await createMediaFolder(current.value, name)
+        await createMediaFolder(dialogParent.value, name)
         ElMessage.success('已创建文件夹')
       } else if (renaming.value !== null) {
-        const target = `${current.value.replace(/\/+$/, '')}/${name}`
+        const parent = renaming.value.path.slice(0, renaming.value.path.lastIndexOf('/'))
+        const target = `${parent}/${name}`
         await renameMediaEntry(renaming.value.path, target)
         ElMessage.success('已重命名')
       }
@@ -168,7 +183,7 @@
         <ElButton size="small" :loading="loading" @click="load(current)"> 刷新 </ElButton>
       </div>
       <div class="browser__actions">
-        <ElButton size="small" type="primary" @click="openCreate"> 新建文件夹 </ElButton>
+        <ElButton size="small" type="primary" @click="openCreate()"> 新建文件夹 </ElButton>
       </div>
     </div>
 
