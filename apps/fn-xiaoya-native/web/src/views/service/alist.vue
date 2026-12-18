@@ -8,20 +8,24 @@
 -->
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue'
-  import { ElMessage } from 'element-plus'
+  import { ElMessage, ElMessageBox } from 'element-plus'
   import ContainerStatusCard from '@/components/container/ContainerStatusCard.vue'
+  import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
   import {
     alistAction,
+    composeAction,
     fetchAddresses,
     fetchAlistImage,
     fetchAlistStatus,
     checkAlistImageUpdate,
+    fetchComposeStatus,
     fetchTvConnectorStatus,
     tvConnectorAction,
     type AddressInfo,
     type AlistImageCheck,
     type AlistStatus,
+    type ComposeStatus,
     type TvConnectorStatus
   } from '@/api/xiaoya'
 
@@ -33,6 +37,8 @@
   const status = ref<AlistStatus | null>(null)
   const tvStatus = ref<TvConnectorStatus | null>(null)
   const tvActing = ref(false)
+  const compose = ref<ComposeStatus | null>(null)
+  const composeActing = ref(false)
   /** 地址信息：用于拼小雅面板的直达链接 */
   const addresses = ref<AddressInfo | null>(null)
   /**
@@ -82,6 +88,39 @@
   const imageCheck = ref<AlistImageCheck | null>(null)
   const checkingImage = ref(false)
   const acting = ref(false)
+
+  /** 读取整套 compose 的容器列表。 */
+  async function loadCompose() {
+    try {
+      const res = await fetchComposeStatus()
+      compose.value = res.data
+    } catch {
+      compose.value = null
+    }
+  }
+
+  /** 整组 compose 操作。 */
+  async function actCompose(action: 'start' | 'stop' | 'clear') {
+    if (action === 'clear') {
+      try {
+        await ElMessageBox.confirm(
+          '将删除本应用的所有容器与网络，数据目录与配置会保留。确定继续？',
+          '清除所有容器',
+          { type: 'warning', confirmButtonText: '清除', cancelButtonText: '取消' }
+        )
+      } catch {
+        return
+      }
+    }
+    composeActing.value = true
+    try {
+      const res = await composeAction(action)
+      ElMessage.success(res.data.message)
+      await Promise.all([loadCompose(), load(), loadTv()])
+    } finally {
+      composeActing.value = false
+    }
+  }
 
   /** 拉取小雅容器状态与镜像版本。 */
   async function load() {
@@ -134,7 +173,7 @@
     try {
       const res = await tvConnectorAction(action)
       ElMessage.success(res.data.message)
-      await loadTv()
+      await Promise.all([loadTv(), loadCompose()])
     } finally {
       tvActing.value = false
     }
@@ -145,6 +184,7 @@
       const res = await alistAction(action)
       ElMessage.success(res.data.message)
       await load()
+      await loadCompose()
       if (action === 'update') await checkImage()
     } finally {
       acting.value = false
@@ -174,6 +214,7 @@
       addresses.value = null
     }
     void loadTv()
+    void loadCompose()
     void checkImage()
   })
 </script>
@@ -260,6 +301,63 @@
         </template>
       </template>
     </ContainerStatusCard>
+
+    <GlassPanel title="Compose 容器">
+      <template #header>
+        <ElButton size="small" :loading="composeActing" @click="loadCompose"> 刷新 </ElButton>
+      </template>
+
+      <div class="alist__compose">
+        <div class="alist__compose-head">
+          <span class="alist__compose-project">{{ compose?.project || '—' }}</span>
+          <ElTag
+            :type="compose && compose.running === compose.total ? 'success' : 'info'"
+            size="small"
+          >
+            {{ compose?.running ?? 0 }} / {{ compose?.total ?? 0 }} 运行中
+          </ElTag>
+        </div>
+        <div class="alist__compose-list">
+          <ElTag
+            v-for="item in compose?.containers ?? []"
+            :key="item.name"
+            :type="item.running ? 'success' : 'info'"
+            effect="plain"
+            size="small"
+          >
+            {{ item.name }} · {{ item.running ? '运行中' : item.state || '未运行' }}
+          </ElTag>
+          <span v-if="!compose?.containers?.length" class="alist__open-hint">暂无容器</span>
+        </div>
+      </div>
+
+      <div class="container-card__actions">
+        <ElButton
+          type="primary"
+          :loading="composeActing"
+          :disabled="!compose || (compose.running === compose.total && compose.total > 0)"
+          @click="actCompose('start')"
+        >
+          启动全部
+        </ElButton>
+        <ElButton
+          :loading="composeActing"
+          :disabled="!compose || compose.running === 0"
+          @click="actCompose('stop')"
+        >
+          停止全部
+        </ElButton>
+        <ElButton
+          type="danger"
+          plain
+          :loading="composeActing"
+          :disabled="!compose || compose.total === 0"
+          @click="actCompose('clear')"
+        >
+          清除全部
+        </ElButton>
+      </div>
+    </GlassPanel>
   </div>
 </template>
 
@@ -308,5 +406,37 @@
       background: rgb(15 23 42 / 88%);
       border-radius: 10px;
     }
+  }
+
+  .alist__compose {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .alist__compose-head {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .alist__compose-project {
+    font-family: var(--el-font-family-mono, monospace);
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .alist__compose-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .container-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-top: 16px;
   }
 </style>

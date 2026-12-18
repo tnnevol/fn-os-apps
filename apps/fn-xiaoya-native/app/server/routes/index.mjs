@@ -25,6 +25,8 @@ import {
   applyTvTokenConnector,
   probeDocker,
   readAlistImage,
+  composeAction,
+  composeStatus,
   tvTokenUrlFor,
   writeAlistImage,
 } from '../docker/manager.mjs'
@@ -476,6 +478,16 @@ export function registerRoutes(router) {
     const image = body?.image
     if (typeof image !== 'string') throw badRequest('image 必须是字符串', '请选择镜像版本')
     return ok(writeAlistImage(image))
+  })
+
+  /** compose 全部容器状态。 */
+  router.get('/api/compose/status', async () => ok(await composeStatus()))
+
+  /** 整组启停/清除；清除只删容器，不动数据目录。 */
+  router.post('/api/compose/action', async ({ user, body }) => {
+    requireAdmin(user)
+    const action = String(body?.action ?? '')
+    return ok(await composeAction(action))
   })
 
   /**

@@ -336,11 +336,15 @@ export function writeCompose(image = 'xiaoyaliu/alist:latest') {
 export async function decideTvTokenAfterStart() {
   const tvUrl = tvTokenUrlFor(readAlistImage())
   const current = readFileIfExists(join(configDir, 'open_tv_token_url.txt'))
+  const connector = await tvConnectorStatus()
 
+  // 连接器没跑时不必等端口；它由自己的卡片单独启动
   // 连接器端口就绪最多等 15 秒：镜像刚拉完时启动需要一点时间
-  for (let i = 0; i < 15; i++) {
-    if (await connectorAlive(tvUrl)) break
-    await new Promise(resolve => setTimeout(resolve, 1000))
+  if (connector.running) {
+    for (let i = 0; i < 15; i++) {
+      if (await connectorAlive(tvUrl)) break
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
   }
 
   const decision = await ensureTvTokenEndpoint({ probe: probeTvToken })
@@ -350,7 +354,7 @@ export async function decideTvTokenAfterStart() {
    */
   if (decision.endpoint !== current) {
     try {
-      await runCompose('restart', [alistContainer])
+      await runCompose('restart', ['alist'])
     }
     catch {
       // 重启失败不影响已经写好的配置：下次启动同样生效
@@ -402,7 +406,7 @@ export async function applyTvTokenConnector(enabled) {
   writeFileSync(join(configDir, 'open_tv_token_url.txt'),
     `${readConfig().values?.opentokenUrl || 'http://auth.xiaoya.pro/api/ali_open/refresh'}\n`, { mode: 0o644 })
   try {
-    await runCompose('restart', [alistContainer], { timeoutMs: 120_000 })
+    await runCompose('restart', ['alist'], { timeoutMs: 120_000 })
   }
   catch {
     // 重启失败不影响已写好的配置
@@ -896,7 +900,7 @@ export async function alistAction(action) {
        * 途中被判失败，用户看到 500 却只差最后一步。给 compose 单独的
        * 长超时，并在失败提示里说明可重试。
        */
-      await runCompose('up', ['-d'], { timeoutMs: 600_000 })
+      await runCompose('up', ['-d', 'alist'], { timeoutMs: 600_000 })
       /*
        * 先起容器、再决定换取地址：连接器可能还没就绪，需要等它起来后
        * 用真实 Token 试一次。默认写内网地址；连接器不可用时回退公共
@@ -911,31 +915,26 @@ export async function alistAction(action) {
       }
     }
     case 'stop':
-      await runCompose('stop')
+      await runCompose('stop', ['alist'])
       return { action, message: '小雅已停止' }
     case 'restart': {
       await migrateLegacyTvProject()
       await ensureTvTokenEndpoint({ probe: probeTvToken })
       const current = await alistStatus()
       /*
-       * 容器不存在（升级时被旧版卸载回调删掉）或在停止状态时，
-       * `compose restart` 不会创建它，却可能返回成功。此时改为 up -d，
-       * 否则用户点了「重启」看到的还是「未创建」。
-       */
-      /*
        * 用 up -d --force-recreate 而不是 compose restart：
        * restart 只重启现有容器，不会应用新镜像/新端口/新环境变量，
        * 用户改完镜像或 Emby 端口后点重启仍然不生效（真机复现）。
        */
-      await runCompose('up', ['-d', '--force-recreate'], { timeoutMs: 600_000 })
+      await runCompose('up', ['-d', '--force-recreate', 'alist'], { timeoutMs: 600_000 })
       return { action, message: current.exists ? '小雅已重启' : '小雅已创建并启动' }
     }
     case 'update': {
       await migrateLegacyTvProject()
       ensureDockerAddress(localAddress())
-      await runCompose('pull', [], { timeoutMs: 600_000 })
-      await runCompose('up', ['-d', '--force-recreate'], { timeoutMs: 600_000 })
-      // 新镜像可能带新的连接器版本，重建后再决定换取地址
+      // 只更新小雅本体；TV 连接器是独立镜像，不能在更新小雅时被重建
+      await runCompose('pull', ['alist'], { timeoutMs: 600_000 })
+      await runCompose('up', ['-d', '--force-recreate', 'alist'], { timeoutMs: 600_000 })
       const endpoint = await decideTvTokenAfterStart()
       return { action, message: `镜像已更新并重建容器；${endpoint.message}` }
     }
@@ -1074,4 +1073,67 @@ export async function teardown() {
 /** 供健康检查使用的路径信息。 */
 export function dockerPaths() {
   return { composeDir, configDir, mediaRoot, embyConfigDir, project: composeProject, container: alistContainer }
+}
+
+/**
+ * 查询当前 compose 项目内的全部容器。
+ *
+ * 与小雅/TV 单个容器的状态不同，这是「整套服务」视图，供统一的
+ * Compose 容器卡片展示和整组启停使用。
+ *
+ * @returns {Promise<{project: string, containers: Array<{name: string, state: string, status: string, running: boolean}>, total: number, running: number}>} compose 状态
+ */
+export async function composeStatus() {
+  const result = await runDocker([
+    'ps',
+    '-a',
+    '--filter',
+    `label=com.docker.compose.project=${composeProject}`,
+    '--format',
+    '{{.Names}}\t{{.State}}\t{{.Status}}',
+  ], { timeoutMs: 10_000 })
+
+  if (result.code !== 0) {
+    return { project: composeProject, containers: [], total: 0, running: 0 }
+  }
+
+  const containers = result.stdout
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [name = '', state = '', status = ''] = line.split('\t')
+      return { name, state, status, running: /^running$/i.test(state) }
+    })
+
+  return {
+    project: composeProject,
+    containers,
+    total: containers.length,
+    running: containers.filter(item => item.running).length,
+  }
+}
+
+/**
+ * 整组 compose 操作。
+ *
+ * @param {'start'|'stop'|'clear'} action 启动全部、停止全部、清除全部
+ * @returns {Promise<{action: string, message: string}>} 操作结果
+ */
+export async function composeAction(action) {
+  if (!['start', 'stop', 'clear'].includes(action)) {
+    throw badRequest(`不支持的操作：${action}`, '仅支持启动全部、停止全部、清除全部')
+  }
+  if (action === 'start') {
+    await migrateLegacyTvProject()
+    await runCompose('up', ['-d'], { timeoutMs: 600_000 })
+    return { action, message: '所有容器已启动' }
+  }
+  if (action === 'stop') {
+    await runCompose('stop', [], { timeoutMs: 180_000 })
+    return { action, message: '所有容器已停止' }
+  }
+  // down 不传 -v：只删容器与网络，用户数据卷/目录保留
+  await runCompose('down', ['--remove-orphans'], { timeoutMs: 180_000 })
+  return { action, message: '所有容器已清除，数据目录保留' }
 }

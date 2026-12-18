@@ -216,6 +216,25 @@ export function alistAction(action: 'start' | 'stop' | 'restart' | 'update') {
   })
 }
 
+/** compose 项目整体状态。 */
+export interface ComposeStatus {
+  project: string
+  containers: Array<{ name: string; state: string; status: string; running: boolean }>
+  total: number
+  running: number
+}
+
+export function fetchComposeStatus() {
+  return request.get<ApiEnvelope<ComposeStatus>>({ url: '/api/compose/status' })
+}
+
+export function composeAction(action: 'start' | 'stop' | 'clear') {
+  return request.post<ApiEnvelope<{ action: string; message: string }>>({
+    url: '/api/compose/action',
+    data: { action }
+  })
+}
+
 export function fetchAlistLogs(tail = 200) {
   return request.get<ApiEnvelope<{ logs: string; unavailable?: string; reason?: string }>>({
     url: '/api/alist/logs',
