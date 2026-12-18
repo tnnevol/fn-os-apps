@@ -196,11 +196,13 @@
       v-loading="loading"
       max-height="460"
       :data="items"
-      empty-text="这个目录还是空的"
       size="small"
       row-key="path"
       :show-overflow-tooltip="true"
     >
+      <template #empty>
+        <ElEmpty />
+      </template>
       <ElTableColumn label="名称" min-width="220">
         <template #default="{ row }">
           <span class="browser__name">
@@ -256,11 +258,7 @@
       </ElTableColumn>
     </ElTable>
 
-    <!--
-      空状态交给 ElTable 自己显示。
-      之前在表格外又放了一个 ElEmpty，结果「暂无数据」和
-      「这个目录还是空的」同时出现在同一块区域里。
-    -->
+    <!-- 空状态使用 Element Plus 默认 ElEmpty，不再用表格文案 -->
 
     <!-- 新建 / 重命名共用对话框 -->
     <ElDialog
