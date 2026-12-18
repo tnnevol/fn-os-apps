@@ -333,30 +333,27 @@
                 >
                   删除
                 </ElButton>
-                <ElDropdown
-                  trigger="click"
-                  :disabled="isPackageBusy(asPackage(row))"
-                  @command="(cmd: string) => onMore(row, cmd)"
-                >
-                  <ElButton
-                    size="small"
-                    text
-                    :disabled="isPackageBusy(asPackage(row))"
-                    class="packages__more"
-                  >
+                <ElDropdown trigger="click" @command="(cmd: string) => onMore(row, cmd)">
+                  <ElButton size="small" text class="packages__more">
                     <ElIcon><MoreFilled /></ElIcon>
                   </ElButton>
                   <template #dropdown>
                     <ElDropdownMenu>
-                      <ElDropdownItem command="download">
+                      <ElDropdownItem command="download" :disabled="isPackageBusy(asPackage(row))">
                         {{ row.incomplete ? '继续下载' : row.downloaded ? '重新下载' : '下载' }}
                       </ElDropdownItem>
-                      <ElDropdownItem v-if="row.incomplete" command="restart_download_extract">
+                      <ElDropdownItem
+                        v-if="row.incomplete"
+                        command="restart_download_extract"
+                        :disabled="isPackageBusy(asPackage(row))"
+                      >
                         重新下载解压
                       </ElDropdownItem>
                       <ElDropdownItem
                         command="extract"
-                        :disabled="!row.downloaded || row.incomplete"
+                        :disabled="
+                          isPackageBusy(asPackage(row)) || !row.downloaded || row.incomplete
+                        "
                       >
                         解压
                       </ElDropdownItem>

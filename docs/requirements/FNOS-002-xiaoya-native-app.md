@@ -197,3 +197,4 @@ lastVerified: 2026-12-15
 | 2026-12-18 | 修复目录管理打开按钮：不再用 window.parent===window 预判宿主，飞牛应用窗口虽为 top-level 仍可打开文件管理器/文件详情；文件夹 openFileManager、文件 showFileDetails 均实测可用 |
 | 2026-12-18 | 目录管理空目录改用 Element Plus 默认 ElEmpty（暂无数据），移除表格 empty-text 文案 |
 | 2026-12-18 | SDK 环境判断统一使用 `sdk.isWeb`/`sdk.isStandaloneWeb`：iframe(isWeb=true,standalone=false)、NAS App(isWeb=false,standalone=false)、独立 Web(true,true)，移除 window.parent 判断 |
+| 2026-12-18 | 元数据包行「更多」下拉入口不再禁用；有任务时只禁用下拉内选项，入口仍可打开查看 |
