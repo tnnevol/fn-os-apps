@@ -772,6 +772,7 @@
               : undefined
         "
         :stroke-width="8"
+        :show-text="false"
         style="margin-bottom: 16px"
       />
 
@@ -783,6 +784,7 @@
         </ElDescriptionsItem>
         <ElDescriptionsItem label="进度">
           {{ state.done }} / {{ state.total || '—' }}
+          <span class="sync__progress-percent">{{ progressPercent }}%</span>
         </ElDescriptionsItem>
         <ElDescriptionsItem label="已更新">
           {{ state.downloaded }}
@@ -822,6 +824,11 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
+
+    &__progress-percent {
+      margin-left: 8px;
+      color: var(--el-text-color-secondary);
+    }
 
     &__mirror-row {
       display: flex;

@@ -166,7 +166,7 @@ async function runSync(mediaBase, config) {
     const scanHeartbeat = setInterval(() => {
       if (Date.now() - lastScanLog < 15_000) return
       lastScanLog = Date.now()
-      log(`扫描中：${scanPages} 个目录，${scanEntries} 个文件`)
+      log(`扫描目录：${scanPages} 个目录，${scanEntries} 个文件`)
     }, 15_000)
 
     let scan
@@ -181,6 +181,11 @@ async function runSync(mediaBase, config) {
             stage: 'scanning',
             message: `正在扫描目录：${pages} 个目录，${count} 个文件`,
           })
+          // 首次回报立即落一条日志，之后每 15 秒同步一次实际进度
+          if (lastScanLog === 0 || Date.now() - lastScanLog >= 15_000) {
+            lastScanLog = Date.now()
+            log(`扫描目录：${pages} 个目录，${count} 个文件`)
+          }
         },
         config.mirror,
       )
