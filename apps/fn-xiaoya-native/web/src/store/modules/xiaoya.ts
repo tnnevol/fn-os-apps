@@ -15,6 +15,7 @@ import {
   fetchPackages,
   fetchTasks,
   fetchTvConnectorStatus,
+  eventStreamUrl,
   type AlistStatus,
   type ComposeStatus,
   type MetadataPackage,
@@ -39,6 +40,9 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
   /** 元数据包与任务 */
   const packages = ref<MetadataPackage[]>([])
   const tasks = ref<MetadataTask[]>([])
+  let taskStream: EventSource | null = null
+  /** 页面切换时 activated/deactivated 顺序可能交错，用引用计数避免误关 */
+  const taskStreamOwners = new Set<string>()
   const busyPackages = computed(
     () =>
       new Set(
@@ -129,6 +133,28 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
     await Promise.all([refreshPackages(), refreshTasks()])
   }
 
+  /** 任务列表统一走 SSE；页面激活时连接，隐藏时断开。 */
+  function connectTaskStream(owner = 'default') {
+    taskStreamOwners.add(owner)
+    if (typeof EventSource === 'undefined' || taskStream !== null) return
+    taskStream = new EventSource(eventStreamUrl('/api/events/tasks'))
+    taskStream.addEventListener('snapshot', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { tasks: MetadataTask[] }
+        tasks.value = data.tasks
+      } catch {
+        // 单条异常不影响后续事件
+      }
+    })
+  }
+
+  function disconnectTaskStream(owner = 'default') {
+    taskStreamOwners.delete(owner)
+    if (taskStreamOwners.size > 0) return
+    taskStream?.close()
+    taskStream = null
+  }
+
   let initStarted = false
 
   /** 应用启动时统一拉一次；页面切换不再重复请求。 */
@@ -159,6 +185,8 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
     refreshPackages,
     refreshTasks,
     refreshMetadata,
+    connectTaskStream,
+    disconnectTaskStream,
     init
   }
 })

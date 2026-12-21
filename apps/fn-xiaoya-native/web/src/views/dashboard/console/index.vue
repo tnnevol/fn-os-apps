@@ -6,7 +6,7 @@
 -->
 
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
   import { storeToRefs } from 'pinia'
   import { useRouter } from 'vue-router'
   import { useXiaoyaStore } from '@/store/modules/xiaoya'
@@ -142,7 +142,14 @@
 
   onMounted(() => {
     loadAllModules()
+    xiaoyaStore.connectTaskStream('dashboard')
   })
+
+  onActivated(() => xiaoyaStore.connectTaskStream('dashboard'))
+
+  onDeactivated(() => xiaoyaStore.disconnectTaskStream('dashboard'))
+
+  onUnmounted(() => xiaoyaStore.disconnectTaskStream('dashboard'))
 </script>
 
 <template>

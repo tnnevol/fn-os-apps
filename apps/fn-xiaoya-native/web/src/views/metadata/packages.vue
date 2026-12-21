@@ -169,29 +169,16 @@
     }
   }
 
-  let busyTimer: ReturnType<typeof setInterval> | undefined
-
-  function startBusyTimer() {
-    if (busyTimer !== undefined) return
-    busyTimer = setInterval(() => void xiaoyaStore.refreshTasks(), 5_000)
-  }
-
-  function stopBusyTimer() {
-    if (busyTimer === undefined) return
-    clearInterval(busyTimer)
-    busyTimer = undefined
-  }
-
   onMounted(() => {
     void load()
-    startBusyTimer()
+    xiaoyaStore.connectTaskStream('metadata')
   })
 
-  onActivated(() => startBusyTimer())
+  onActivated(() => xiaoyaStore.connectTaskStream('metadata'))
 
-  onDeactivated(() => stopBusyTimer())
+  onDeactivated(() => xiaoyaStore.disconnectTaskStream('metadata'))
 
-  onUnmounted(() => stopBusyTimer())
+  onUnmounted(() => xiaoyaStore.disconnectTaskStream('metadata'))
 </script>
 
 <template>

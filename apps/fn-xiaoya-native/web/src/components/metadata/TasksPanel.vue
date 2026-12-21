@@ -9,21 +9,18 @@
 -->
 
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, ref } from 'vue'
+  import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
+  import { storeToRefs } from 'pinia'
+  import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
-  import {
-    cancelTask,
-    eventStreamUrl,
-    fetchTask,
-    fetchTasks,
-    type MetadataTask
-  } from '@/api/xiaoya'
+  import { cancelTask, eventStreamUrl, fetchTask, type MetadataTask } from '@/api/xiaoya'
   import { openPathInFileManager } from '@/utils/trimAuth'
 
   defineOptions({ name: 'TasksPanel' })
 
-  const tasks = ref<MetadataTask[]>([])
+  const xiaoyaStore = useXiaoyaStore()
+  const { tasks } = storeToRefs(xiaoyaStore)
 
   /** 插槽行收敛：ElTable 的 row 是 DefaultRow，无法从 :data 反推元素类型。 */
   function asTask(row: unknown): MetadataTask {
@@ -93,8 +90,7 @@
    * 若置 loading 会让空状态与列表来回切换（视觉抖动）。
    */
   async function load() {
-    const res = await fetchTasks()
-    tasks.value = res.data.tasks
+    await xiaoyaStore.refreshTasks()
     // 详情抽屉打开时同步刷新，避免看到过期进度
     if (detail.value !== null) await refreshDetail(detail.value.id)
     loaded.value = true
@@ -141,32 +137,10 @@
     await load()
   }
 
-  /** 任务列表 SSE */
-  let listStream: EventSource | undefined
   /** 当前详情抽屉的 SSE；切换任务时重建 */
   let detailStream: EventSource | undefined
-  /** 页面被 keep-alive 缓存后，任务流不应继续占用连接 */
+  /** 页面被 keep-alive 缓存后，任务详情流不应继续占用连接 */
   let wasDeactivated = false
-
-  /**
-   * 订阅任务列表。
-   *
-   * 服务端在任何任务的进度/阶段/日志变化后推一份列表快照，前端无需
-   * 定时轮询；断线时 EventSource 会自动重连（服务端给了 retry 2000）。
-   */
-  function startListStream() {
-    listStream?.close()
-    listStream = new EventSource(eventStreamUrl('/api/events/tasks'))
-    listStream.addEventListener('snapshot', (event) => {
-      try {
-        const data = JSON.parse((event as MessageEvent).data) as { tasks: MetadataTask[] }
-        tasks.value = data.tasks
-        loaded.value = true
-      } catch {
-        // 忽略单条异常
-      }
-    })
-  }
 
   /** 订阅某个任务的进度与日志。 */
   function startDetailStream(id: string) {
@@ -198,26 +172,20 @@
 
   onMounted(() => {
     void load()
-    startListStream()
   })
 
   onDeactivated(() => {
     wasDeactivated = true
-    listStream?.close()
-    listStream = undefined
     stopDetailStream()
   })
 
   onActivated(() => {
     if (!wasDeactivated) return
     wasDeactivated = false
-    startListStream()
     if (detail.value !== null) startDetailStream(detail.value.id)
   })
 
   onUnmounted(() => {
-    listStream?.close()
-    listStream = undefined
     stopDetailStream()
   })
 </script>
