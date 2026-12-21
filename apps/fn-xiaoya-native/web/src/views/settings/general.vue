@@ -14,6 +14,7 @@
   import { loadAll } from '@/utils/loadAll'
   import MediaDirPicker from '@/components/media/MediaDirPicker.vue'
   import AccessControl from '@/components/settings/AccessControl.vue'
+  import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import {
     fetchAlistImage,
     fetchConfig,
@@ -32,6 +33,7 @@
     data: { configDir: string; mediaRoot: string; pkgVar: string }
   }
 
+  const xiaoyaStore = useXiaoyaStore()
   const image = ref('xiaoyaliu/alist:latest')
   /** 是否暴露 Emby 端口（2345-2347） */
   const embyPorts = ref(false)
@@ -89,6 +91,11 @@
     }
   }
 
+  function onMediaChanged() {
+    // 目录授权后立即同步到共享 store，其它 keep-alive 页面无需重新激活
+    void xiaoyaStore.refreshMedia()
+  }
+
   onMounted(load)
 </script>
 
@@ -144,7 +151,7 @@
       那里是日常操作页，配置项混在操作里容易被忽略。
     -->
     <GlassPanel title="元数据目录">
-      <MediaDirPicker />
+      <MediaDirPicker @changed="onMediaChanged" />
     </GlassPanel>
 
     <!--

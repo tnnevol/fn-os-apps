@@ -11,6 +11,7 @@
 -->
 <script setup lang="ts">
   import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+  import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { Iphone, Key } from '@element-plus/icons-vue'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
@@ -36,6 +37,7 @@
 
   defineOptions({ name: 'AccountPan' })
 
+  const xiaoyaStore = useXiaoyaStore()
   const config = ref<ConfigState>({ values: {}, secrets: {}, switches: {} })
 
   /* ── 可编辑字段（表格预览 / 双击编辑） ─────────────── */
@@ -353,6 +355,8 @@
   async function loadConfig() {
     const res = await fetchConfig()
     config.value = res.data
+    // 凭据变化后同步共享授权汇总，运行概览无需重新激活
+    void xiaoyaStore.refreshAuth()
 
     /**
      * 凭据已就位时收起扫码面板。

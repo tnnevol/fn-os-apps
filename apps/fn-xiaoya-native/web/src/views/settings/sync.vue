@@ -13,12 +13,13 @@
 
 <script setup lang="ts">
   import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+  import { storeToRefs } from 'pinia'
   import { useRouter } from 'vue-router'
+  import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import {
     eventStreamUrl,
-    fetchMediaDir,
     fetchSync,
     fetchSyncState,
     fetchMirrors,
@@ -36,19 +37,11 @@
   defineOptions({ name: 'SettingsSync' })
 
   const router = useRouter()
+  const xiaoyaStore = useXiaoyaStore()
+  const { mediaConfigured } = storeToRefs(xiaoyaStore)
 
   /** 元数据目录是否已授权：同步要往这个目录里写文件。 */
-  const mediaDirReady = ref(true)
-
-  /** 读一次目录授权状态；失败按「未授权」处理，宁可多拦一次也不放行无目录的同步。 */
-  async function loadMediaDir() {
-    try {
-      const res = await fetchMediaDir()
-      mediaDirReady.value = res.data.configured === true
-    } catch {
-      mediaDirReady.value = false
-    }
-  }
+  const mediaDirReady = computed(() => mediaConfigured.value)
 
   /** 跳转到目录配置所在的常规设置页。 */
   function goToGeneral() {
@@ -559,22 +552,12 @@
     return Math.min(100, Math.max(0, state.value.progress ?? 0))
   })
 
-  let activatedOnce = false
-  onActivated(() => {
-    // 首次激活由 onMounted 负责；之后从别处配置完目录返回时重新校验
-    if (!activatedOnce) {
-      activatedOnce = true
-      return
-    }
-    void loadMediaDir()
-  })
-
   onMounted(async () => {
     await load()
     // 先测速并选中默认镜像，再加载目录树，保证树使用同一个镜像
     await loadMirrors()
-    // 目录授权状态决定「启用同步」能否操作，与配置并行拉取
-    void loadMediaDir()
+    // 目录授权状态由共享 store 提供，切换页面不会丢失
+    void xiaoyaStore.refreshMedia()
     void loadTree('')
       .then((nodes) => {
         treeData.value = nodes

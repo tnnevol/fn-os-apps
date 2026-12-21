@@ -6,54 +6,45 @@
 -->
 
 <script setup lang="ts">
-  import { computed, onActivated, onMounted, ref } from 'vue'
+  import { computed, onMounted, ref } from 'vue'
+  import { storeToRefs } from 'pinia'
   import { useRouter } from 'vue-router'
+  import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
   import {
     fetchAlistImage,
-    fetchAlistStatus,
-    fetchAuthSummary,
     fetchCapacity,
     fetchDockerStatus,
-    fetchPackages,
     fetchSystemInfo,
-    fetchTasks,
-    fetchTvConnectorStatus,
-    type AlistStatus,
     type CapacityInfo,
-    type MetadataPackage,
-    type MetadataTask,
-    type SystemInfo,
-    type TvConnectorStatus
+    type SystemInfo
   } from '@/api/xiaoya'
 
   defineOptions({ name: 'Console' })
 
   const router = useRouter()
+  const xiaoyaStore = useXiaoyaStore()
+  const {
+    alist: service,
+    tv: tvStatus,
+    runningTask,
+    packages,
+    authConfigured,
+    authLoaded
+  } = storeToRefs(xiaoyaStore)
 
   /*
-   * 每个模块只使用自己的接口与自己的加载状态：
-   * 任一模块失败不会影响其它模块，刷新也只刷新该模块。
+   * 容器/授权/任务/元数据来自共享 store，切换页面不会产生另一份状态。
    */
-  const service = ref<AlistStatus | null>(null)
   const serviceImage = ref('')
   const serviceLoading = ref(false)
-
-  const authSummary = ref<{ configured: number; total: number } | null>(null)
-
-  const tasks = ref<MetadataTask[]>([])
-  const runningTask = ref<MetadataTask | null>(null)
-
-  const tvStatus = ref<TvConnectorStatus | null>(null)
 
   const capacity = ref<CapacityInfo | null>(null)
   const capacityLoading = ref(false)
 
   const info = ref<SystemInfo | null>(null)
   const docker = ref<{ available: boolean; version?: string; reason?: string } | null>(null)
-
-  const packages = ref<MetadataPackage[]>([])
 
   function go(path: string) {
     void router.push(path)
@@ -75,46 +66,27 @@
   async function loadService() {
     serviceLoading.value = true
     try {
-      const [statusRes, imageRes] = await loadAll([fetchAlistStatus(), fetchAlistImage()])
-      if (statusRes.data) service.value = statusRes.data.data
+      const [imageRes] = await loadAll([fetchAlistImage()])
       if (imageRes.data) serviceImage.value = imageRes.data.data.image
+      await xiaoyaStore.refreshAlist()
     } finally {
       serviceLoading.value = false
     }
   }
 
-  /** 账号授权模块：只拿已配置数量。 */
+  /** 账号授权模块 */
   async function loadAuth() {
-    try {
-      const res = await fetchAuthSummary()
-      authSummary.value = res.data
-    } catch {
-      authSummary.value = null
-    }
+    await xiaoyaStore.refreshAuth()
   }
 
-  /** 元数据任务模块。 */
+  /** 元数据任务模块 */
   async function loadTasks() {
-    try {
-      const res = await fetchTasks()
-      tasks.value = res.data.tasks
-      runningTask.value =
-        res.data.tasks.find((task) => task.status === 'running' || task.status === 'pending') ??
-        null
-    } catch {
-      tasks.value = []
-      runningTask.value = null
-    }
+    await xiaoyaStore.refreshTasks()
   }
 
-  /** TV 连接器模块。 */
+  /** TV 连接器模块 */
   async function loadTv() {
-    try {
-      const res = await fetchTvConnectorStatus()
-      tvStatus.value = res.data
-    } catch {
-      tvStatus.value = null
-    }
+    await xiaoyaStore.refreshTv()
   }
 
   /** 存储状态模块。 */
@@ -137,14 +109,9 @@
     if (dockerRes.data) docker.value = dockerRes.data.data
   }
 
-  /** 元数据包模块。 */
+  /** 元数据包模块 */
   async function loadPackages() {
-    try {
-      const res = await fetchPackages()
-      packages.value = res.data.packages
-    } catch {
-      packages.value = []
-    }
+    await xiaoyaStore.refreshPackages()
   }
 
   const usedPercent = computed(() => {
@@ -162,8 +129,6 @@
     return `当前可用 ${formatBytes(free)}，建议至少保留 ${formatBytes(need)}`
   })
 
-  const authConfigured = computed(() => authSummary.value?.configured ?? 0)
-
   function loadAllModules() {
     // 各模块独立发起，不聚合成一个页面级请求
     void loadService()
@@ -174,16 +139,6 @@
     void loadInfo()
     void loadPackages()
   }
-
-  let activatedOnce = false
-  onActivated(() => {
-    // 首次激活由 onMounted 负责；返回概览时刷新授权/容器状态
-    if (!activatedOnce) {
-      activatedOnce = true
-      return
-    }
-    loadAllModules()
-  })
 
   onMounted(() => {
     loadAllModules()
@@ -204,7 +159,7 @@
     />
 
     <ElAlert
-      v-if="authSummary && authSummary.configured === 0"
+      v-if="authLoaded && authConfigured === 0"
       type="warning"
       show-icon
       :closable="false"

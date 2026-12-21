@@ -14,29 +14,23 @@
 -->
 
 <script setup lang="ts">
-  import { computed, onActivated, onMounted, onUnmounted, ref } from 'vue'
+  import { computed, onMounted, onUnmounted, ref } from 'vue'
+  import { storeToRefs } from 'pinia'
   import { useRouter } from 'vue-router'
+  import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { MoreFilled } from '@element-plus/icons-vue'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import TasksPanel from '@/components/metadata/TasksPanel.vue'
   import SyncPage from '@/views/settings/sync.vue'
   import MediaBrowser from '@/components/media/MediaBrowser.vue'
-  import { loadAll } from '@/utils/loadAll'
-  import {
-    createTask,
-    deleteArchive,
-    fetchMediaDir,
-    fetchPackages,
-    fetchTasks,
-    type MetadataPackage
-  } from '@/api/xiaoya'
+  import { createTask, deleteArchive, type MetadataPackage } from '@/api/xiaoya'
 
   defineOptions({ name: 'MetadataPackages' })
 
   const router = useRouter()
-
-  const packages = ref<MetadataPackage[]>([])
+  const xiaoyaStore = useXiaoyaStore()
+  const { packages, mediaPath, busyPackages } = storeToRefs(xiaoyaStore)
 
   /**
    * 插槽行收敛。
@@ -48,11 +42,9 @@
     return row as MetadataPackage
   }
   /** 当前生效的元数据目录；为空时不展示文件管理面板 */
-  const mediaRoot = ref('')
+  const mediaRoot = computed(() => mediaPath.value)
   /** 元数据页标签：包管理 / 同步 */
   const activeTab = ref('packages')
-  /** 当前有排队/运行任务的包名；只禁用对应行的操作 */
-  const busyPackages = ref<Set<string>>(new Set())
   /**
    * 元数据目录是否已授权。
    *
@@ -91,32 +83,8 @@
   }
 
   async function load() {
-    // 任务/容量接口失败不应让元数据包列表消失
-    const [packageRes, taskRes, dirRes] = await loadAll([
-      fetchPackages(),
-      fetchTasks(),
-      fetchMediaDir()
-    ])
-    if (dirRes.data) mediaRoot.value = dirRes.data.data.path ?? ''
-    if (packageRes.data) packages.value = packageRes.data.data.packages
-    if (taskRes.data) applyTaskBusy(taskRes.data.data.tasks)
-  }
-
-  /** 根据任务列表更新行级禁用状态。 */
-  function applyTaskBusy(tasks: Array<{ package: string; status: string }>) {
-    busyPackages.value = new Set(
-      tasks.filter((t) => t.status === 'running' || t.status === 'pending').map((t) => t.package)
-    )
-  }
-
-  /** 定时同步任务状态：任务结束后按钮及时恢复，不用等手动刷新。 */
-  async function refreshTaskBusy() {
-    try {
-      const res = await fetchTasks()
-      applyTaskBusy(res.data.tasks)
-    } catch {
-      // 后台刷新失败不打断页面
-    }
+    // 包/任务/目录统一由共享 store 拉取与保存
+    await Promise.all([xiaoyaStore.refreshMetadata(), xiaoyaStore.refreshMedia()])
   }
 
   /** 某一行是否有任务占用。 */
@@ -190,20 +158,10 @@
   }
 
   let busyTimer: ReturnType<typeof setInterval> | undefined
-  let activatedOnce = false
-
-  onActivated(() => {
-    // 从设置页配置完元数据目录返回时，重新读取已配置状态
-    if (!activatedOnce) {
-      activatedOnce = true
-      return
-    }
-    void load()
-  })
 
   onMounted(() => {
     void load()
-    busyTimer = setInterval(() => void refreshTaskBusy(), 5_000)
+    busyTimer = setInterval(() => void xiaoyaStore.refreshTasks(), 5_000)
   })
 
   onUnmounted(() => {

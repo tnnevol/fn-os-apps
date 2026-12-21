@@ -8,26 +8,22 @@
 -->
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue'
+  import { storeToRefs } from 'pinia'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import ContainerStatusCard from '@/components/container/ContainerStatusCard.vue'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
+  import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import {
     alistAction,
     composeAction,
     fetchAddresses,
     fetchAlistImage,
-    fetchAlistStatus,
     checkAlistImageUpdate,
     checkTvConnectorImageUpdate,
-    fetchComposeStatus,
-    fetchTvConnectorStatus,
     tvConnectorAction,
     type AddressInfo,
-    type AlistImageCheck,
-    type AlistStatus,
-    type ComposeStatus,
-    type TvConnectorStatus
+    type AlistImageCheck
   } from '@/api/xiaoya'
 
   defineOptions({ name: 'ServiceAlist' })
@@ -35,10 +31,9 @@
   /** 应用在统一网关下的固定前缀（与 app/ui/config 的 gatewayPrefix 一致） */
   const BASE_PREFIX = '/app/fn-xiaoya-native'
 
-  const status = ref<AlistStatus | null>(null)
-  const tvStatus = ref<TvConnectorStatus | null>(null)
+  const xiaoyaStore = useXiaoyaStore()
+  const { alist: status, tv: tvStatus, compose } = storeToRefs(xiaoyaStore)
   const tvActing = ref(false)
-  const compose = ref<ComposeStatus | null>(null)
   const tvImageCheck = ref<AlistImageCheck | null>(null)
   const checkingTvImage = ref(false)
   const composeActing = ref(false)
@@ -88,12 +83,7 @@
 
   /** 读取整套 compose 的容器列表。 */
   async function loadCompose() {
-    try {
-      const res = await fetchComposeStatus()
-      compose.value = res.data
-    } catch {
-      compose.value = null
-    }
+    await xiaoyaStore.refreshCompose()
   }
 
   /** 整组 compose 操作。 */
@@ -123,9 +113,9 @@
   async function load() {
     loading.value = true
     try {
-      const [statusRes, imageRes] = await loadAll([fetchAlistStatus(), fetchAlistImage()])
-      if (statusRes.data) status.value = statusRes.data.data
+      const [imageRes] = await loadAll([fetchAlistImage()])
       if (imageRes.data) image.value = imageRes.data.data.image
+      await xiaoyaStore.refreshAlist()
     } finally {
       loading.value = false
     }
@@ -169,12 +159,7 @@
 
   /** 读取 TV 连接器状态。 */
   async function loadTv() {
-    try {
-      const res = await fetchTvConnectorStatus()
-      tvStatus.value = res.data
-    } catch {
-      tvStatus.value = null
-    }
+    await xiaoyaStore.refreshTv()
   }
 
   /** TV 连接器启停。 */

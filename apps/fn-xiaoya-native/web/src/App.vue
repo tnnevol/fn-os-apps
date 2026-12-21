@@ -13,6 +13,7 @@
 
 <script setup lang="ts">
   import { useUserStore } from './store/modules/user'
+  import { useXiaoyaStore } from './store/modules/xiaoya'
   import zh from 'element-plus/es/locale/lang/zh-cn'
   import en from 'element-plus/es/locale/lang/en'
   import { systemUpgrade } from './utils/sys'
@@ -21,6 +22,7 @@
   import { initializeTheme } from './hooks/core/useTheme'
 
   const userStore = useUserStore()
+  const xiaoyaStore = useXiaoyaStore()
   const { language } = storeToRefs(userStore)
 
   const locales = {
@@ -37,5 +39,7 @@
     checkStorageCompatibility()
     toggleTransition(false)
     systemUpgrade()
+    // 应用级共享状态只拉一次，页面切换读 store，不重复请求
+    void xiaoyaStore.init()
   })
 </script>
