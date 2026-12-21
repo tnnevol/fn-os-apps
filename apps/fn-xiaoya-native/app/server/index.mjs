@@ -12,10 +12,18 @@ import { registerRoutes } from './routes/index.mjs'
 import { ensureDirs, gatewaySocket, isDev } from './paths.mjs'
 import { loadTasks } from './tasks/engine.mjs'
 import { startExistingContainers, stopExistingContainers } from './docker/manager.mjs'
+import { ensureLogRotator } from './logs/rotation.mjs'
 
 /** 启动服务。 */
 async function main() {
   ensureDirs()
+  try {
+    // 启动即建立分片流，确保生命周期日志也从 server.log 符号链接写入
+    ensureLogRotator()
+  }
+  catch (error) {
+    console.error('[fn-xiaoya-native] 应用日志分片初始化失败：', error)
+  }
   // 恢复上次的任务列表：运行中的任务会被标成中断，避免面板显示假状态
   loadTasks()
 

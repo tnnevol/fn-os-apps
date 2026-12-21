@@ -19,7 +19,9 @@
     fetchAlistImage,
     fetchConfig,
     fetchHealth,
+    fetchLogRetention,
     saveAlistImage,
+    saveLogRetention,
     saveConfig,
     type ConfigState,
     type HealthInfo
@@ -40,17 +42,21 @@
   const savingEmby = ref(false)
   const proxy = ref('')
   const savingProxy = ref(false)
+  /** 日志保留天数，0 表示不清除 */
+  const logRetention = ref(7)
+  const savingLogRetention = ref(false)
   const health = ref<HealthInfo | null>(null)
   const config = ref<ConfigState>({ values: {}, secrets: {}, switches: {} })
   const paths = ref<PathsEnvelope['data'] | null>(null)
 
   async function load() {
     // 四个接口互相独立；任一失败（例如 Docker 未就绪）不应让整页白屏
-    const [imageRes, configRes, healthRes, pathsRes] = await loadAll([
+    const [imageRes, configRes, healthRes, pathsRes, logRetentionRes] = await loadAll([
       fetchAlistImage(),
       fetchConfig(),
       fetchHealth(),
-      request.get<PathsEnvelope>({ url: '/api/system/paths' })
+      request.get<PathsEnvelope>({ url: '/api/system/paths' }),
+      fetchLogRetention()
     ])
     if (imageRes.data) image.value = imageRes.data.data.image
     if (configRes.data) {
@@ -59,6 +65,7 @@
     }
     if (healthRes.data) health.value = healthRes.data.data
     if (pathsRes.data) paths.value = pathsRes.data.data
+    if (logRetentionRes.data) logRetention.value = logRetentionRes.data.data.days
   }
 
   /** 切换 Emby 端口开关：需要重建 compose，提示用户重启才生效。 */
@@ -88,6 +95,16 @@
       await load()
     } finally {
       savingProxy.value = false
+    }
+  }
+
+  async function saveRetention(value: number | string) {
+    savingLogRetention.value = true
+    try {
+      await saveLogRetention(Number(value))
+      ElMessage.success('日志保留策略已保存')
+    } finally {
+      savingLogRetention.value = false
     }
   }
 
@@ -144,6 +161,25 @@
         </ElFormItem>
       </ElForm>
       <p class="general__hint"> 当前状态：{{ config.values.proxy ? '已配置' : '未配置' }} </p>
+    </GlassPanel>
+
+    <GlassPanel title="应用日志">
+      <ElForm label-width="120px" label-position="left">
+        <ElFormItem label="保留天数">
+          <ElSelect
+            v-model="logRetention"
+            :loading="savingLogRetention"
+            style="max-width: 220px"
+            @change="saveRetention"
+          >
+            <ElOption label="保留 3 天" :value="3" />
+            <ElOption label="保留 7 天" :value="7" />
+            <ElOption label="保留 1 个月（30 天）" :value="30" />
+            <ElOption label="不清除" :value="0" />
+          </ElSelect>
+          <span class="general__hint">日志按天和 20MB 分片，超过保留期的分片自动清理。</span>
+        </ElFormItem>
+      </ElForm>
     </GlassPanel>
 
     <!--

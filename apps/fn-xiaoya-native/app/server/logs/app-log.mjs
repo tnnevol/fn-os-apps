@@ -15,6 +15,7 @@
 import { appendFileSync, chmodSync, closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pkgVar } from '../paths.mjs'
+import { writeAppLogLine } from './rotation.mjs'
 
 /** 应用日志文件名（与 cmd/main 的 LOG_FILE 保持一致）。 */
 const APP_LOG_NAME = 'server.log'
@@ -119,8 +120,12 @@ export function appendAppLog(message, scope = '') {
   const time = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} `
     + `${pad(stamp.getHours())}:${pad(stamp.getMinutes())}:${pad(stamp.getSeconds())}`
   const prefix = scope === '' ? '' : `[${scope}] `
+  const line = `${time} - ${prefix}${text}\n`
   try {
-    appendFileSync(appLogPath(), `${time} - ${prefix}${text}\n`, { mode: 0o644 })
+    if (!writeAppLogLine(line)) {
+      // 分片流异常时退回直接追加，至少不丢当前日志
+      appendFileSync(appLogPath(), line, { mode: 0o644 })
+    }
     // 首次创建时补一次权限：生命周期脚本以包用户写，其它用户只读即可
     chmodSync(appLogPath(), 0o644)
   }

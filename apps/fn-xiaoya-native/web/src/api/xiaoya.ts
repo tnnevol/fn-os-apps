@@ -649,6 +649,19 @@ export function tvConnectorAction(action: 'start' | 'stop' | 'restart' | 'update
   })
 }
 
+/** 应用日志保留天数；0 表示不清除。 */
+export function fetchLogRetention() {
+  return request.get<ApiEnvelope<{ days: number }>>({ url: '/api/system/log-retention' })
+}
+
+export function saveLogRetention(days: number) {
+  return request.put<ApiEnvelope<{ days: number }>>({
+    url: '/api/system/log-retention',
+    data: { days }
+  })
+}
+
+/** 应用运行路径（配置目录、媒体目录）。 */
 /** 应用运行路径（配置目录、媒体目录）。 */
 export function fetchPaths() {
   return request.get<ApiEnvelope<{ configDir: string; mediaRoot: string }>>({

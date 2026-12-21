@@ -133,7 +133,7 @@
    * 看起来像「插入到置顶模块」。现在把三个来源按时间归并，新日志
    * 始终落在底部；没有时间戳的续行跟随上一行的时间。
    */
-  const displayLogs = computed(() => {
+  const logEntries = computed(() => {
     const entries: Array<{ ts: number; order: number; label: string; text: string }> = []
     let order = 0
     const add = (label: string, text: string) => {
@@ -149,8 +149,20 @@
     add('小雅服务', containerLogs.value)
     add('TV连接器', tvLogs.value)
     entries.sort((a, b) => a.ts - b.ts || a.order - b.order)
-    return entries.map((item) => `[${item.label}] ${item.text}`).join('\n')
+    return entries
   })
+
+  /** 日志来源筛选；空数组表示全部。 */
+  const selectedTypes = ref<string[]>([])
+  const logTypeOptions = ['应用', '小雅服务', 'TV连接器']
+  const filteredEntries = computed(() =>
+    selectedTypes.value.length === 0
+      ? logEntries.value
+      : logEntries.value.filter((entry) => selectedTypes.value.includes(entry.label))
+  )
+  const displayLogs = computed(() =>
+    filteredEntries.value.map((item) => `[${item.label}] ${item.text}`).join('\n')
+  )
 
   const lineCount = computed(() =>
     displayLogs.value === '' ? 0 : displayLogs.value.split('\n').length
@@ -323,6 +335,18 @@
     <GlassPanel title="应用日志">
       <template #header>
         <div class="app-log__header">
+          <ElSelect
+            v-model="selectedTypes"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            clearable
+            size="small"
+            placeholder="全部日志类型"
+            class="app-log__filter"
+          >
+            <ElOption v-for="type in logTypeOptions" :key="type" :label="type" :value="type" />
+          </ElSelect>
           <ElButton size="small" :loading="loading" @click="load"> 刷新 </ElButton>
           <ElButton size="small" :disabled="logs === ''" @click="copy"> 复制 </ElButton>
         </div>
@@ -383,6 +407,10 @@
       display: flex;
       gap: 8px;
       align-items: center;
+    }
+
+    &__filter {
+      width: 210px;
     }
 
     &__alert {
