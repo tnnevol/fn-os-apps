@@ -14,7 +14,7 @@
 -->
 
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, ref } from 'vue'
+  import { computed, onActivated, onMounted, onUnmounted, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { MoreFilled } from '@element-plus/icons-vue'
@@ -190,6 +190,16 @@
   }
 
   let busyTimer: ReturnType<typeof setInterval> | undefined
+  let activatedOnce = false
+
+  onActivated(() => {
+    // 从设置页配置完元数据目录返回时，重新读取已配置状态
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    void load()
+  })
 
   onMounted(() => {
     void load()

@@ -6,7 +6,7 @@
 -->
 
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onActivated, onMounted, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { loadAll } from '@/utils/loadAll'
@@ -164,7 +164,7 @@
 
   const authConfigured = computed(() => authSummary.value?.configured ?? 0)
 
-  onMounted(() => {
+  function loadAllModules() {
     // 各模块独立发起，不聚合成一个页面级请求
     void loadService()
     void loadAuth()
@@ -173,6 +173,20 @@
     void loadCapacity()
     void loadInfo()
     void loadPackages()
+  }
+
+  let activatedOnce = false
+  onActivated(() => {
+    // 首次激活由 onMounted 负责；返回概览时刷新授权/容器状态
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    loadAllModules()
+  })
+
+  onMounted(() => {
+    loadAllModules()
   })
 </script>
 

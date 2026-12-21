@@ -559,6 +559,16 @@
     return Math.min(100, Math.max(0, state.value.progress ?? 0))
   })
 
+  let activatedOnce = false
+  onActivated(() => {
+    // 首次激活由 onMounted 负责；之后从别处配置完目录返回时重新校验
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    void loadMediaDir()
+  })
+
   onMounted(async () => {
     await load()
     // 先测速并选中默认镜像，再加载目录树，保证树使用同一个镜像
