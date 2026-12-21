@@ -918,14 +918,14 @@ test('115 清理：填回收站密码后自动开启，已有模式不覆盖', a
   cleaner.writeCleanerConfig('off')
 })
 
-test('元数据包：连不上小雅时 remote 为 null，列表不失败', async () => {
-  const { packagesStatusWithMeta } = await import('../app/server/tasks/engine.mjs')
-  const list = await packagesStatusWithMeta()
+test('元数据包：列表不并发查远端，单包信息按需读取', async () => {
+  const { packageRemoteMeta, packagesStatus } = await import('../app/server/tasks/engine.mjs')
+  const list = packagesStatus()
   assert.ok(Array.isArray(list) && list.length > 0)
   for (const item of list) {
-    assert.ok('remote' in item, '每个包都应带 remote 字段')
-    assert.ok(item.remote === null || typeof item.remote.size === 'number')
+    assert.equal('remote' in item, false, '列表接口不应再批量访问小雅')
   }
+  assert.equal(typeof packageRemoteMeta, 'function')
 })
 
 test('下载校验：哈希一致/不一致/远端缺失三种结果', async () => {

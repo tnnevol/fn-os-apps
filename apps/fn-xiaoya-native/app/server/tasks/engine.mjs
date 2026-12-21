@@ -547,10 +547,9 @@ async function remoteMetaViaHead(name) {
  *
  * @returns {Promise<Array<object>>} 包状态
  */
-export async function packagesStatusWithMeta() {
-  const base = packagesStatus()
-  const metas = await Promise.all(base.map(pkg => remotePackageMeta(pkg.name)))
-  return base.map((pkg, index) => ({ ...pkg, remote: metas[index] }))
+export async function packageRemoteMeta(name) {
+  if (!packageByName.has(name)) throw badRequest(`未知元数据包：${String(name)}`, '请从列表中选择元数据包')
+  return remotePackageMeta(name)
 }
 
 /* ── 创建与取消 ───────────────────────────────────────── */

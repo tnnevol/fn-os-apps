@@ -24,7 +24,7 @@
   import TasksPanel from '@/components/metadata/TasksPanel.vue'
   import SyncPage from '@/views/settings/sync.vue'
   import MediaBrowser from '@/components/media/MediaBrowser.vue'
-  import { createTask, deleteArchive, type MetadataPackage } from '@/api/xiaoya'
+  import { createTask, deleteArchive, fetchPackageMeta, type MetadataPackage } from '@/api/xiaoya'
 
   defineOptions({ name: 'MetadataPackages' })
 
@@ -92,6 +92,17 @@
     return busyPackages.value.has(row.name)
   }
 
+  /** 用户点下载时再补该包的远端大小/时间，避免列表页并发请求小雅。 */
+  async function hydrateRemoteMeta(row: MetadataPackage) {
+    if (row.remote) return
+    try {
+      const res = await fetchPackageMeta(row.name)
+      row.remote = res.data.remote
+    } catch {
+      // 远端信息拿不到不影响创建下载任务
+    }
+  }
+
   async function submit(row: MetadataPackage, type: string, restart = false) {
     // 配置包会覆盖 Emby 配置，属于破坏性操作，必须二次确认
     if (row.target === 'config' && type !== 'download') {
@@ -107,6 +118,7 @@
     }
     submitting.value = `${row.name}:${type}`
     try {
+      if (type === 'download' || type === 'download_extract') await hydrateRemoteMeta(row)
       await createTask({ type, package: row.name, restart })
       ElMessage.success('任务已创建，可在「元数据 → 任务」查看进度')
       await load()

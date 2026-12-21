@@ -31,7 +31,7 @@ import {
   tvTokenUrlFor,
   writeAlistImage,
 } from '../docker/manager.mjs'
-import { cancelTask, cleanupArchive, createTask, getTask, invalidateExtractedMarkers, listTasks, packagesStatus, packagesStatusWithMeta } from '../tasks/engine.mjs'
+import { cancelTask, cleanupArchive, createTask, getTask, invalidateExtractedMarkers, listTasks, packageRemoteMeta, packagesStatus } from '../tasks/engine.mjs'
 import { create115Qr, createAlipanQr, DEFAULT_QRCODE_APP, poll115Qr, pollAlipanQr, QRCODE_APPS } from '../auth/pan.mjs'
 import { createTvTokenQr, pollTvTokenQr, readOpenTokenMode, TV_TOKEN_ENDPOINT, writeOpenTokenMode } from '../auth/tv-token.mjs'
 import { createFolder as createAliyunFolder, listFolders, resetTokenCache } from '../auth/aliyun-fs.mjs'
@@ -818,7 +818,12 @@ export function registerRoutes(router) {
 
   /* ── 元数据任务 ───────────────────────────────────── */
 
-  router.get('/api/metadata/packages', async () => ok({ packages: await packagesStatusWithMeta() }))
+  router.get('/api/metadata/packages', async () => ok({ packages: packagesStatus() }))
+
+  /** 按需读取单个包的远端信息；列表接口不再并发访问小雅服务。 */
+  router.get('/api/metadata/packages/:name/meta', async ({ params }) => {
+    return ok({ remote: await packageRemoteMeta(params.name) })
+  })
 
   router.get('/api/metadata/tasks', async () => ok({ tasks: listTasks() }))
 

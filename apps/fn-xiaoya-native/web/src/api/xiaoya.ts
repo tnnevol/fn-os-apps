@@ -332,6 +332,12 @@ export function cancelTask(id: string) {
   return request.post<ApiEnvelope<MetadataTask>>({ url: `/api/metadata/tasks/${id}/cancel` })
 }
 
+export function fetchPackageMeta(name: string) {
+  return request.get<ApiEnvelope<{ remote: MetadataPackage['remote'] }>>({
+    url: `/api/metadata/packages/${encodeURIComponent(name)}/meta`
+  })
+}
+
 export function deleteArchive(name: string) {
   return request.del<ApiEnvelope<{ removed: string[] }>>({
     url: `/api/metadata/packages/${encodeURIComponent(name)}`

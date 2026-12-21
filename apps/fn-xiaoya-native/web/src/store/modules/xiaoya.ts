@@ -105,7 +105,12 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
   async function refreshPackages() {
     try {
       const res = await fetchPackages()
-      packages.value = res.data.packages
+      // 列表接口不再请求远端；保留下载时按需补到的单包信息
+      const previous = new Map(packages.value.map((item) => [item.name, item.remote]))
+      packages.value = res.data.packages.map((item) => ({
+        ...item,
+        remote: previous.get(item.name) ?? null
+      }))
     } catch {
       // 保留旧值
     }
