@@ -50,6 +50,18 @@
     interrupted: '已中断'
   }
 
+  /** 状态筛选；空数组表示全部，支持多选。 */
+  const selectedStatuses = ref<string[]>([])
+  const statusOptions = Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))
+  const filteredTasks = computed(() =>
+    selectedStatuses.value.length === 0
+      ? tasks.value
+      : tasks.value.filter((task) => selectedStatuses.value.includes(task.status))
+  )
+  const emptyText = computed(() =>
+    tasks.value.length === 0 ? '还没有任务记录' : '没有符合筛选条件的任务'
+  )
+
   function typeLabel(type: string) {
     return TYPE_LABELS[type] ?? type
   }
@@ -194,14 +206,33 @@
   <div class="tasks">
     <GlassPanel title="任务列表">
       <template #header>
-        <ElButton size="small" :loading="manualLoading" @click="doRefresh"> 刷新 </ElButton>
+        <div class="tasks__header">
+          <ElSelect
+            v-model="selectedStatuses"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            clearable
+            size="small"
+            placeholder="全部状态"
+            class="tasks__filter"
+          >
+            <ElOption
+              v-for="option in statusOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </ElSelect>
+          <ElButton size="small" :loading="manualLoading" @click="doRefresh"> 刷新 </ElButton>
+        </div>
       </template>
 
-      <ElEmpty v-if="tasks.length === 0" description="还没有任务记录" />
+      <ElEmpty v-if="filteredTasks.length === 0" :description="emptyText" />
 
       <ElTable
         v-else
-        :data="tasks"
+        :data="filteredTasks"
         size="small"
         row-key="id"
         max-height="440"
@@ -365,5 +396,15 @@
       background: rgb(15 23 42 / 88%);
       border-radius: 10px;
     }
+  }
+
+  .tasks__header {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .tasks__filter {
+    width: 220px;
   }
 </style>
