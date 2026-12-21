@@ -585,19 +585,23 @@ export function registerRoutes(router) {
        * 连接器在跑就写容器可达的内网地址，它才是 TV token 的可用换取决口；
        * 公共 alipan-tv-token.pages.dev 在 NAS 上可能不可达，只作兜底。
        */
-      const connector = await tvConnectorStatus()
+      let connector = await tvConnectorStatus()
+      /*
+       * 扫码成功后连接器必须继续运行：它负责后续刷新 TV Token。
+       * 若扫码过程中连接器意外退出，这里再补拉一次。
+       */
+      if (!connector.running) {
+        try {
+          await tvConnectorAction('start')
+          connector = await tvConnectorStatus()
+        }
+        catch {
+          // 启动失败仍保留已写入的 token，后续可在服务页手动启动
+        }
+      }
       if (connector.running) {
         const local = tvTokenUrlFor(readAlistImage())
         writeFileSync(join(configDir, 'open_tv_token_url.txt'), `${local}\n`, { mode: 0o644 })
-      }
-      // 连接器不是常驻需求：未开启开关且地址不是本地连接器时，扫码完成即停
-      if (readTvTokenSwitch() !== true && !isTvConnectorRequired()) {
-        try {
-          await tvConnectorAction('stop')
-        }
-        catch {
-          // 停止失败不影响 token 已写入
-        }
       }
       // 重启放后台：小雅启动要几十秒，不能让二维码轮询一直挂着
       void (async () => {
