@@ -263,8 +263,12 @@ async function runSync(mediaBase, config) {
       }
     })
 
-    await Promise.all(workers)
-    clearInterval(downloadHeartbeat)
+    try {
+      await Promise.all(workers)
+    }
+    finally {
+      clearInterval(downloadHeartbeat)
+    }
 
     const pruned = pruneMeta(mediaBase)
     if (pruned > 0) log(`删除失效的 strm 标记 ${pruned} 个`)
