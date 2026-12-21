@@ -30,7 +30,7 @@
 
   const router = useRouter()
   const xiaoyaStore = useXiaoyaStore()
-  const { packages, mediaPath, busyPackages } = storeToRefs(xiaoyaStore)
+  const { packages, mediaPath, busyPackages, tasks } = storeToRefs(xiaoyaStore)
 
   /**
    * 插槽行收敛。
@@ -85,6 +85,31 @@
   async function load() {
     // 包/任务/目录统一由共享 store 拉取与保存
     await Promise.all([xiaoyaStore.refreshMetadata(), xiaoyaStore.refreshMedia()])
+  }
+
+  /** 该包当前正在执行/排队的任务。 */
+  function activeTaskOf(row: MetadataPackage) {
+    return tasks.value.find(
+      (task) =>
+        task.package === row.name && (task.status === 'running' || task.status === 'pending')
+    )
+  }
+
+  /** 包状态：任务优先于本地分片状态。 */
+  function packageState(row: MetadataPackage): {
+    text: string
+    type: 'primary' | 'warning' | 'success' | 'info'
+  } {
+    const task = activeTaskOf(row)
+    if (task !== undefined) {
+      return task.status === 'pending'
+        ? { text: '排队中', type: 'warning' }
+        : { text: '下载中', type: 'primary' }
+    }
+    if (row.incomplete) return { text: '下载不完整', type: 'warning' }
+    if (row.extracted) return { text: '已解压', type: 'success' }
+    if (row.downloaded) return { text: '已下载', type: 'primary' }
+    return { text: '未下载', type: 'info' }
   }
 
   /** 某一行是否有任务占用。 */
@@ -250,16 +275,9 @@
             </ElTableColumn>
             <ElTableColumn label="状态" width="120">
               <template #default="{ row }">
-                <ElTag v-if="row.incomplete" type="warning" effect="light" size="small">
-                  下载不完整
+                <ElTag :type="packageState(asPackage(row)).type" effect="light" size="small">
+                  {{ packageState(asPackage(row)).text }}
                 </ElTag>
-                <ElTag v-else-if="row.extracted" type="success" effect="light" size="small">
-                  已解压
-                </ElTag>
-                <ElTag v-else-if="row.downloaded" type="primary" effect="light" size="small">
-                  已下载
-                </ElTag>
-                <ElTag v-else type="info" effect="light" size="small"> 未下载 </ElTag>
               </template>
             </ElTableColumn>
             <ElTableColumn label="操作" min-width="300">
