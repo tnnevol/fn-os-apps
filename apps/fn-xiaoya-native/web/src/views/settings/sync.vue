@@ -19,6 +19,7 @@
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import {
+    cancelSync,
     eventStreamUrl,
     fetchSync,
     fetchSyncState,
@@ -146,13 +147,15 @@
 
   const saving = ref(false)
   const starting = ref(false)
+  const stopping = ref(false)
   const loading = ref(false)
 
   const STATUS_TEXT: Record<string, string> = {
     idle: '未运行',
     running: '同步中',
     succeeded: '已完成',
-    failed: '失败'
+    failed: '失败',
+    cancelled: '已停止'
   }
 
   function goAppLog() {
@@ -527,6 +530,18 @@
     }
   }
 
+  /** 停止当前同步。 */
+  async function stop() {
+    stopping.value = true
+    try {
+      await cancelSync()
+      ElMessage.success('已发送停止请求，等待当前下载结束')
+      await loadState()
+    } finally {
+      stopping.value = false
+    }
+  }
+
   /** 同步状态 SSE；页面卸载时关闭。 */
   let syncStream: EventSource | undefined
 
@@ -738,7 +753,10 @@
 
         <ElFormItem>
           <ElButton type="primary" :loading="saving" @click="save"> 保存设置 </ElButton>
-          <ElButton :loading="starting" :disabled="state.running" @click="run"> 立即同步 </ElButton>
+          <ElButton v-if="state.running" type="danger" plain :loading="stopping" @click="stop">
+            停止同步
+          </ElButton>
+          <ElButton v-else :loading="starting" @click="run"> 立即同步 </ElButton>
         </ElFormItem>
       </ElForm>
     </GlassPanel>

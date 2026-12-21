@@ -9,8 +9,8 @@
  * 否则两条路径同时写媒体目录，用户很难判断是哪边在动。
  */
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { badRequest, conflict, notFound } from '../http/respond.mjs'
 import { appendAppLog } from '../logs/app-log.mjs'
 import { stateDir } from '../paths.mjs'
@@ -31,6 +31,10 @@ const LOG_LIMIT = 300
 
 /** 当前运行中的同步任务；null 表示空闲。 */
 let running = null
+/** 用户停止请求：跨扫描/下载阶段检查。 */
+let cancelRequested = false
+/** 用于中断正在进行的 fetch。 */
+let activeController = null
 
 /** 同步状态变更事件（供 SSE 推送）。 */
 export const syncEvents = new EventEmitter()
@@ -146,18 +150,122 @@ export function startSync() {
   })
 
   running = 'sync'
+  cancelRequested = false
+  activeController = new AbortController()
   log(`开始同步，目录：${config.paths.join('、')}`)
 
   // 后台执行，不阻塞 HTTP 响应
-  void runSync(mediaBase, config).finally(() => {
+  void runSync(mediaBase, config, activeController.signal).finally(() => {
     running = null
+    activeController = null
   })
 
   return readSyncState()
 }
 
+/** 停止当前同步。 */
+export function cancelSync() {
+  if (running === null) {
+    throw conflict('当前没有正在运行的同步任务', '无需停止')
+  }
+  cancelRequested = true
+  activeController?.abort()
+  writeState({ message: '正在停止同步' })
+  return syncSnapshot()
+}
+
+/** 同步清单：记录应用实际同步过的文件，用于安全判断“线上已删除”。 */
+const MANIFEST_NAME = 'sync-manifest.json'
+
+function manifestPath() {
+  return join(stateDir, MANIFEST_NAME)
+}
+
+function loadManifest() {
+  try {
+    const raw = JSON.parse(readFileSync(manifestPath(), 'utf8'))
+    return raw?.files !== null && typeof raw?.files === 'object' ? raw : { version: 1, files: {} }
+  }
+  catch {
+    return { version: 1, files: {} }
+  }
+}
+
+function saveManifest(files) {
+  mkdirSync(stateDir, { recursive: true })
+  writeFileSync(manifestPath(), JSON.stringify({ version: 1, files }, null, 2), { mode: 0o600 })
+}
+
+/** 路径是否属于用户选择的同步目录。 */
+function isUnderSyncPaths(path, paths) {
+  return paths.some((root) => {
+    const normalized = root.replace(/\/+$/, '')
+    return path === normalized || path.startsWith(`${normalized}/`)
+  })
+}
+
+/** 删除某 strm 同目录下所有旧 meta（只删空文件，不碰其它文件）。 */
+function removeStrmMetas(localPath) {
+  const dir = dirname(localPath)
+  const base = basename(localPath)
+  try {
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith(`${base}.`) && name.endsWith('.meta')) {
+        rmSync(join(dir, name), { force: true })
+      }
+    }
+  }
+  catch {
+    // 目录不存在或不可读时忽略
+  }
+}
+
+/** 删除空父目录，最多回到同步根；非空目录立即停止。 */
+function removeEmptyParents(dir, root) {
+  let current = dir
+  while (true) {
+    const rel = relative(root, current)
+    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) break
+    try {
+      if (readdirSync(current).length > 0) break
+      rmdirSync(current)
+    }
+    catch {
+      break
+    }
+    current = dirname(current)
+  }
+}
+
+/**
+ * 删除清单中已从线上消失的文件。
+ *
+ * 只处理应用自己记录过的文件，绝不按目录递归删除其它内容；
+ * 删除 strm 时同步清理对应 meta，并回收空父目录。
+ *
+ * @param {string} mediaBase 同步根
+ * @param {string} key 相对路径
+ * @returns {{removed: boolean, local: string}}
+ */
+function removeManagedFile(mediaBase, key) {
+  const local = join(mediaBase, key)
+  const rel = relative(mediaBase, local)
+  if (rel.startsWith('..') || isAbsolute(rel)) return { removed: false, local }
+  if (!existsSync(local)) return { removed: false, local }
+  try {
+    if (!statSync(local).isFile()) return { removed: false, local }
+    rmSync(local, { force: true })
+    removeStrmMetas(local)
+    removeEmptyParents(dirname(local), mediaBase)
+    return { removed: true, local }
+  }
+  catch {
+    return { removed: false, local }
+  }
+}
+
 /** 同步主流程。 */
-async function runSync(mediaBase, config) {
+async function runSync(mediaBase, config, signal = null) {
   try {
     // 扫描可能持续很久：定期写一条应用日志，避免只有「开始同步」一条
     let scanPages = 0
@@ -188,6 +296,7 @@ async function runSync(mediaBase, config) {
           }
         },
         config.mirror,
+        signal,
       )
     }
     finally {
@@ -221,6 +330,42 @@ async function runSync(mediaBase, config) {
       log('扫描结束但没有可同步文件，请确认目录选择')
       return
     }
+    if (cancelRequested || signal?.aborted) throw new Error('同步已停止')
+
+    /*
+     * 增删改判断：
+     * - 清单记录“上次同步成功看到过的文件”；
+     * - 本次扫描完整（无失败目录）且文件消失 → 只删除清单内文件；
+     * - 扫描有失败时跳过删除，避免把暂不可达的目录误判成线上删除。
+     */
+    const previous = loadManifest()
+    const remoteFiles = new Map(entries.map(entry => [`${entry.dir}/${entry.name}`, {
+      size: entry.remoteSize,
+      time: entry.remoteTime,
+    }]))
+    let removedCount = 0
+    if (failures.length === 0) {
+      for (const key of Object.keys(previous.files ?? {})) {
+        if (!isUnderSyncPaths(key, config.paths) || remoteFiles.has(key)) continue
+        const result = removeManagedFile(mediaBase, key)
+        if (result.removed) {
+          removedCount += 1
+          log(`移除 ${key}`)
+        }
+      }
+    }
+    else {
+      log(`扫描有 ${failures.length} 个目录失败，跳过线上删除检测`)
+    }
+
+    // 清单合并：删除检测成功后，替换所选目录的条目；失败时保留旧条目
+    const nextManifest = {}
+    for (const [key, value] of Object.entries(previous.files ?? {})) {
+      if (!isUnderSyncPaths(key, config.paths)) nextManifest[key] = value
+    }
+    for (const [key, value] of remoteFiles) nextManifest[key] = value
+    saveManifest(nextManifest)
+    if (removedCount > 0) log(`本次移除 ${removedCount} 个文件`)
 
     // 先整体判断哪些需要下载：让用户尽早看到「实际工作量」
     const pending = entries.filter(entry => needsSync(mediaBase, entry, { nfo: config.nfo }))
@@ -248,10 +393,11 @@ async function runSync(mediaBase, config) {
     const queue = [...pending]
     const workers = Array.from({ length: Math.min(ioConcurrency, queue.length) }, async () => {
       while (queue.length > 0) {
+        if (cancelRequested || signal?.aborted) throw new Error('同步已停止')
         const entry = queue.shift()
         if (entry === undefined) return
         try {
-          const result = await syncEntry(mediaBase, entry, config)
+          const result = await syncEntry(mediaBase, entry, config, signal, removeStrmMetas)
           downloaded += 1
           log(`${result.action === 'added' ? '新增' : '更新'} ${entry.dir}/${entry.name}`)
         }
@@ -299,6 +445,11 @@ async function runSync(mediaBase, config) {
     })
   }
   catch (error) {
+    if (cancelRequested || signal?.aborted || (error instanceof Error && error.message === '同步已停止')) {
+      log('同步已停止')
+      writeState({ status: 'cancelled', stage: 'cancelled', finishedAt: Date.now(), message: '同步已停止' })
+      return
+    }
     const message = error instanceof Error ? error.message : String(error)
     log(`同步异常：${message}`)
     writeState({ status: 'failed', stage: 'failed', finishedAt: Date.now(), message })

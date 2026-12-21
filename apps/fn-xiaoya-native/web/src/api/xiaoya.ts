@@ -473,7 +473,7 @@ export interface SyncConfig {
 
 /** 同步状态。 */
 export interface SyncState {
-  status: 'idle' | 'running' | 'succeeded' | 'failed'
+  status: 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   startedAt: number | null
   finishedAt: number | null
   total: number
@@ -518,6 +518,10 @@ export function saveSync(config: Partial<SyncConfig>) {
 
 export function runSync() {
   return request.post<ApiEnvelope<SyncState>>({ url: '/api/sync/run' })
+}
+
+export function cancelSync() {
+  return request.post<ApiEnvelope<SyncState>>({ url: '/api/sync/cancel' })
 }
 
 export function fetchSyncState() {

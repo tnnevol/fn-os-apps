@@ -300,7 +300,7 @@ export function writeSyncConfig(input) {
  * 但格式在不同版本间有差异。这里直接抓目录 HTML 并解析出
  * `(文件名, 时间戳, 线上大小)`，失败时明确返回原因。
  */
-export async function fetchScanEntries(mediaBase, paths, onProgress, mirror = '') {
+export async function fetchScanEntries(mediaBase, paths, onProgress, mirror = '', signal = null) {
   // 优先使用用户选择的镜像；空字符串时按测速自动选择
   const source = mirror === '' ? await resolveMirror() : await assertKnownMirror(mirror)
   const entries = []
@@ -323,8 +323,9 @@ export async function fetchScanEntries(mediaBase, paths, onProgress, mirror = ''
   let pages = 0
 
   while (queue.length > 0) {
+    if (signal?.aborted) throw new Error('同步已停止')
     const batch = queue.splice(0, 8)
-    const results = await Promise.all(batch.map(item => fetchDirectory(source, item.dir)))
+    const results = await Promise.all(batch.map(item => fetchDirectory(source, item.dir, signal)))
     for (let index = 0; index < results.length; index += 1) {
       const result = results[index]
       const current = batch[index]
@@ -361,7 +362,7 @@ export async function fetchScanEntries(mediaBase, paths, onProgress, mirror = ''
  * @param {string} dir 相对目录（如 电影/韩国）
  * @returns {Promise<{ok: boolean, reason?: string, files: object[], dirs: string[]}>} 解析结果
  */
-async function fetchDirectory(source, dir) {
+async function fetchDirectory(source, dir, signal = null) {
   const url = new URL(`${encodeDirPath(dir)}/`, source).toString()
   let lastError = ''
   // 镜像偶发超时很常见：重试一次再判定失败，避免整棵树因单个目录中断
@@ -379,8 +380,10 @@ async function fetchDirectory(source, dir) {
       }
     }
     catch (error) {
+      if (signal?.aborted) throw new Error('同步已停止')
       lastError = error instanceof Error ? error.message : String(error)
     }
+    if (signal?.aborted) throw new Error('同步已停止')
     await new Promise(resolve => setTimeout(resolve, 800))
   }
   return { ok: false, reason: `拉取 ${dir} 失败：${lastError}`, files: [], dirs: [] }
@@ -497,7 +500,7 @@ export function needsSync(mediaBase, entry, options = {}) {
  * 替换成功后写入 `<path>.<线上大小>.meta` 空标记，
  * 下次 `needsSync` 据此跳过——这是保证「不重复下载」的唯一依据。
  */
-export async function syncEntry(mediaBase, entry, config) {
+export async function syncEntry(mediaBase, entry, config, signal = null, removeMeta = null) {
   const source = config.mirror === undefined || config.mirror === ''
     ? await resolveMirror()
     : await assertKnownMirror(config.mirror)
@@ -512,7 +515,7 @@ export async function syncEntry(mediaBase, entry, config) {
 
   const response = await fetch(url, {
     headers: { 'User-Agent': 'Mozilla/5.0 (compatible; fn-xiaoya-native)' },
-    signal: AbortSignal.timeout(60_000),
+    signal: signal ?? AbortSignal.timeout(60_000),
   })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
 
@@ -527,6 +530,10 @@ export async function syncEntry(mediaBase, entry, config) {
   }
 
   mkdirSync(dirname(localPath), { recursive: true })
+  if (isStrm && typeof removeMeta === 'function') {
+    // 线上大小/时间变化后旧标记失效，避免同名多个 meta 残留
+    removeMeta(localPath)
+  }
   writeFileSync(localPath, buffer)
 
   if (isStrm) {

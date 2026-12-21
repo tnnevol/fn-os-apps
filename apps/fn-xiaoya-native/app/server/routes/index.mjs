@@ -63,7 +63,7 @@ import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capa
 import { appendAppLog, readAppLog } from '../logs/app-log.mjs'
 import { appLogSse, containerLogSse, syncSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
-import { startSync, syncSnapshot } from '../sync/task.mjs'
+import { cancelSync, startSync, syncSnapshot } from '../sync/task.mjs'
 import {
   browseAuthorized,
   createFolder,
@@ -784,6 +784,12 @@ export function registerRoutes(router) {
   router.post('/api/sync/run', async ({ user }) => {
     requireAdmin(user)
     return ok(startSync())
+  })
+
+  /** 停止当前同步。 */
+  router.post('/api/sync/cancel', async ({ user }) => {
+    requireAdmin(user)
+    return ok(cancelSync())
   })
 
   /** 目录树：由后端代理镜像抓取，避免浏览器跨域与直连不可达。 */
