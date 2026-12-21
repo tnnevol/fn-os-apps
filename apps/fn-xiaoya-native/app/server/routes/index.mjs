@@ -34,6 +34,7 @@ import {
 import { cancelTask, cleanupArchive, createTask, getTask, invalidateExtractedMarkers, listTasks, packageRemoteMeta, packagesStatus } from '../tasks/engine.mjs'
 import { create115Qr, createAlipanQr, DEFAULT_QRCODE_APP, poll115Qr, pollAlipanQr, QRCODE_APPS } from '../auth/pan.mjs'
 import { createTvTokenQr, pollTvTokenQr, readOpenTokenMode, TV_TOKEN_ENDPOINT, writeOpenTokenMode } from '../auth/tv-token.mjs'
+import { qrStatusSse } from '../auth/qr-sse.mjs'
 import { createFolder as createAliyunFolder, listFolders, resetTokenCache } from '../auth/aliyun-fs.mjs'
 import { checkAllCredentials } from '../auth/health-check.mjs'
 import { transferDriveType } from '../auth/aliyun-fs.mjs'
@@ -525,6 +526,13 @@ export function registerRoutes(router) {
     return ok(await pollAlipanQr(params.id))
   })
 
+  /** 阿里云盘扫码状态 SSE。 */
+  router.get('/api/events/auth/alipan-qrcode/:id', async ctx => qrStatusSse(
+    ctx,
+    () => pollAlipanQr(ctx.params.id),
+    result => result.saved === true || ['confirmed', 'expired', 'cancelled'].includes(result.status),
+  ))
+
   /**
    * TV Token 扫码（115 转存专用）。
    *
@@ -574,6 +582,13 @@ export function registerRoutes(router) {
     }
     return ok({ cancelled: true })
   })
+
+  /** TV 扫码状态 SSE。 */
+  router.get('/api/events/auth/tv-token-qrcode/:id', async ctx => qrStatusSse(
+    ctx,
+    () => pollTvTokenQr(ctx.params.id),
+    result => ['success', 'expired', 'cancelled'].includes(result.status),
+  ))
 
   router.get('/api/auth/tv-token/qrcode/:id', async ({ params }) => {
     const result = await pollTvTokenQr(params.id)
@@ -642,6 +657,13 @@ export function registerRoutes(router) {
   router.get('/api/auth/115/qrcode/:id', async ({ params }) => {
     return ok(await poll115Qr(params.id))
   })
+
+  /** 115 扫码状态 SSE，前端不再定时轮询。 */
+  router.get('/api/events/auth/115-qrcode/:id', async ctx => qrStatusSse(
+    ctx,
+    () => poll115Qr(ctx.params.id),
+    result => result.saved === true || ['confirmed', 'expired', 'cancelled'].includes(result.status),
+  ))
 
   /* ── 元数据目录（飞牛授权目录） ───────────────────── */
 

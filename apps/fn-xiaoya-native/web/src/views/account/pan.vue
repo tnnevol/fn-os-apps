@@ -10,7 +10,7 @@
   重新扫码反而更麻烦（还要再走一次手机登录）。
 -->
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+  import { computed, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref } from 'vue'
   import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { Iphone, Key } from '@element-plus/icons-vue'
@@ -25,10 +25,8 @@
     createTvTokenQr,
     fetch115Apps,
     fetchConfig,
+    eventStreamUrl,
     fetchCredentialHealth,
-    poll115Qr,
-    pollAlipanQr,
-    pollTvTokenQr,
     saveConfig,
     type AllCredentialsHealth,
     type ConfigState,
@@ -328,6 +326,7 @@
       tv.qr = res.data.qrContent
       tv.sessionId = res.data.sessionId
       tv.expiresAt = Date.now() + (res.data.expiresIn ?? 300) * 1000
+      startQrStream('tv', tv.sessionId)
     } catch (error) {
       tv.message = error instanceof Error ? error.message : String(error)
     } finally {
@@ -337,6 +336,7 @@
 
   /** 取消 TV 扫码：通知后端释放临时启动的连接器，再回到生成前状态。 */
   async function cancelTv() {
+    closeQrStream('tv')
     if (tv.sessionId !== '') {
       try {
         await cancelTvTokenQr(tv.sessionId)
@@ -358,28 +358,90 @@
     await startTv()
   }
 
-  /** 轮询扫码结果；成功后服务端已写入 token 并重启容器。 */
-  async function pollTv() {
-    if (tv.sessionId === '' || tv.done || tv.polling) return
-    tv.polling = true
-    try {
-      const res = await pollTvTokenQr(tv.sessionId)
-      tv.status = res.data.status
-      tv.message = res.data.message
-      if (res.data.status === 'success') {
-        tv.done = true
-        tv.sessionId = ''
-        ElMessage.success('TV Token 已写入，小雅正在重启')
-        await loadConfig()
-        setTimeout(() => void loadHealth(), 20_000)
+  /* ── 二维码状态 SSE ────────────────────────────────── */
+
+  type QrStreamKey = 'ali' | 'pan' | 'tv'
+  const qrStreams = reactive<Record<QrStreamKey, EventSource | null>>({
+    ali: null,
+    pan: null,
+    tv: null
+  })
+
+  function closeQrStream(kind: QrStreamKey) {
+    qrStreams[kind]?.close()
+    qrStreams[kind] = null
+  }
+
+  function closeAllQrStreams() {
+    closeQrStream('ali')
+    closeQrStream('pan')
+    closeQrStream('tv')
+  }
+
+  function startQrStream(kind: QrStreamKey, sessionId: string) {
+    closeQrStream(kind)
+    if (sessionId === '') return
+    const path =
+      kind === 'ali'
+        ? `/api/events/auth/alipan-qrcode/${sessionId}`
+        : kind === 'pan'
+          ? `/api/events/auth/115-qrcode/${sessionId}`
+          : `/api/events/auth/tv-token-qrcode/${sessionId}`
+    const stream = new EventSource(eventStreamUrl(path))
+    qrStreams[kind] = stream
+    stream.addEventListener('snapshot', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          status: string
+          saved?: boolean
+          message?: string
+        }
+        if (kind === 'ali') {
+          ali.status = data.status
+          if (data.saved === true) {
+            ali.done = true
+            closeQrStream('ali')
+            ElMessage.success('阿里云盘令牌已自动写入配置')
+            void loadConfig()
+          } else if (data.status === 'confirmed') {
+            closeQrStream('ali')
+            if (data.message) ElMessage.warning(data.message)
+          } else if (data.status === 'expired' || data.status === 'cancelled') {
+            closeQrStream('ali')
+          }
+        } else if (kind === 'pan') {
+          pan.status = data.status
+          if (data.saved === true) {
+            pan.done = true
+            closeQrStream('pan')
+            ElMessage.success('115 Cookie 已自动写入配置')
+            void loadConfig()
+          } else if (data.status === 'confirmed') {
+            closeQrStream('pan')
+            if (data.message) ElMessage.warning(data.message)
+          } else if (data.status === 'expired' || data.status === 'cancelled') {
+            closeQrStream('pan')
+          }
+        } else {
+          tv.status = data.status
+          tv.message = data.message ?? ''
+          if (data.status === 'success') {
+            tv.done = true
+            closeQrStream('tv')
+            ElMessage.success('TV Token 已写入，小雅正在重启')
+            void loadConfig()
+            setTimeout(() => void loadHealth(), 20_000)
+          } else if (data.status === 'expired' || data.status === 'cancelled') {
+            closeQrStream('tv')
+          }
+        }
+      } catch {
+        // 单条异常不影响后续事件
       }
-      if (res.data.status === 'expired' || res.data.status === 'cancelled') {
-        tv.sessionId = ''
-      }
-    } catch {
-      // 错误提示由 HTTP 层统一弹出
-    } finally {
-      tv.polling = false
+    })
+    stream.onerror = () => {
+      // 不依赖 EventSource 自动重连，避免失效会话反复请求
+      closeQrStream(kind)
     }
   }
 
@@ -415,12 +477,14 @@
       ali.expiresAt = Date.now() + 5 * 60 * 1000
       ali.status = 'waiting'
       ali.done = false
+      startQrStream('ali', ali.sessionId)
     } finally {
       ali.loading = false
     }
   }
 
   function resetAli() {
+    closeQrStream('ali')
     ali.qr = null
     ali.sessionId = ''
     ali.status = 'waiting'
@@ -434,30 +498,6 @@
     await startAli()
   }
 
-  async function pollAli() {
-    if (ali.sessionId === '' || ali.done) return
-    ali.polling = true
-    try {
-      const res = await pollAlipanQr(ali.sessionId)
-      const { status, saved, message } = res.data as {
-        status: string
-        saved?: boolean
-        message?: string
-      }
-      ali.status = status
-      if (saved === true) {
-        ali.done = true
-        ali.status = 'saved'
-        ElMessage.success('阿里云盘令牌已自动写入配置')
-        await loadConfig()
-      } else if (status === 'confirmed' && saved === false && message) {
-        ElMessage.warning(message)
-      }
-    } finally {
-      ali.polling = false
-    }
-  }
-
   /* ── 115 ────────────────────────────────────────────── */
 
   async function start115() {
@@ -469,12 +509,14 @@
       pan.expiresAt = Date.now() + 5 * 60 * 1000
       pan.status = 'waiting'
       pan.done = false
+      startQrStream('pan', pan.sessionId)
     } finally {
       pan.loading = false
     }
   }
 
   function reset115() {
+    closeQrStream('pan')
     pan.qr = null
     pan.sessionId = ''
     pan.status = 'waiting'
@@ -486,30 +528,6 @@
   async function regenerate115() {
     reset115()
     await start115()
-  }
-
-  async function poll115() {
-    if (pan.sessionId === '' || pan.done) return
-    pan.polling = true
-    try {
-      const res = await poll115Qr(pan.sessionId)
-      const { status, saved, message } = res.data as {
-        status: string
-        saved?: boolean
-        message?: string
-      }
-      pan.status = status
-      if (saved === true) {
-        pan.done = true
-        pan.status = 'saved'
-        ElMessage.success('115 Cookie 已自动写入配置')
-        await loadConfig()
-      } else if (status === 'confirmed' && saved === false && message) {
-        ElMessage.warning(message)
-      }
-    } finally {
-      pan.polling = false
-    }
   }
 
   /* ── 网盘凭据健康检测 ───────────────────────────────── */
@@ -547,12 +565,6 @@
     return row.healthKey ? health.value?.[row.healthKey] : undefined
   }
 
-  /* ── 轮询 ───────────────────────────────────────────── */
-
-  // 扫码确认是异步的（用户可能过一会儿才在手机上点确认），
-  // 用轮询代替让用户反复点「刷新状态」。
-  let timer: ReturnType<typeof setInterval> | undefined
-
   onMounted(async () => {
     await loadConfig()
     // 拉取可选登录端；失败就用内置默认值，不阻断页面
@@ -564,20 +576,23 @@
     } catch {
       qrApps.value = [{ value: 'alipaymini', label: '支付宝小程序（推荐）' }]
     }
-    // 进入页面查一次凭据状态；不轮询
+    // 进入页面查一次凭据状态；二维码状态由 SSE 推送
     void loadHealth()
-    // 必须防止请求重叠：115 与阿里云的上游响应可能超过 2.5 秒，
-    // 单纯 setInterval 会让未完成的请求堆积，最终把浏览器连接池占满，
-    // 表现为整页「网络连接异常」。这里用 polling 标志串行化。
-    timer = setInterval(() => {
-      if (ali.sessionId !== '' && !ali.done && !ali.polling) void pollAli()
-      if (pan.sessionId !== '' && !pan.done && !pan.polling) void poll115()
-      if (tv.sessionId !== '' && !tv.done && !tv.polling) void pollTv()
-    }, 2500)
+  })
+
+  onActivated(() => {
+    // 回到页面时恢复仍在等待的扫码 SSE
+    if (ali.sessionId !== '' && !ali.done) startQrStream('ali', ali.sessionId)
+    if (pan.sessionId !== '' && !pan.done) startQrStream('pan', pan.sessionId)
+    if (tv.sessionId !== '' && !tv.done) startQrStream('tv', tv.sessionId)
+  })
+
+  onDeactivated(() => {
+    closeAllQrStreams()
   })
 
   onUnmounted(() => {
-    if (timer !== undefined) clearInterval(timer)
+    closeAllQrStreams()
     clearInterval(countdownTimer)
   })
 </script>
