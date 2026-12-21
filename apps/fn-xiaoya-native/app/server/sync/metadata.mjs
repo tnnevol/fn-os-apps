@@ -101,29 +101,77 @@ function stateDirOf() {
 }
 
 /**
+ * 从 xiaoya/scan-paths.txt 导入同步目录。
+ *
+ * 仅当应用自己的 sync.json 没有任何同步目录时使用；一旦应用里已有
+ * 配置，就不再读取这个文件，避免用户手动调整后被旧文件覆盖。
+ *
+ * @returns {string[]} 合法的相对目录
+ */
+function importScanPathsFromMedia() {
+  const root = resolveMediaDir()
+  if (root === null) return []
+  const file = join(root, 'xiaoya', 'scan-paths.txt')
+  if (!existsSync(file)) return []
+  try {
+    const paths = readFileSync(file, 'utf8')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line !== '' && !line.startsWith('#'))
+      .map(line => line.replace(/^\.?\/+/, '').replace(/\/+$/, ''))
+      .filter(line => line !== '' && !line.startsWith('/') && !line.includes('..'))
+      .filter((line) => {
+        const depth = line.split('/').length
+        return depth <= 4
+      })
+    return [...new Set(paths)]
+  }
+  catch {
+    return []
+  }
+}
+
+/**
  * 读取同步配置。
  *
  * 配置文件损坏或不存在时回退默认值，不抛错——
  * 面板需要能正常渲染，让用户重新保存一次即可修复。
  */
 export function readSyncConfig() {
+  let raw = {}
   try {
-    const raw = JSON.parse(readFileSync(configPath(), 'utf8'))
-    return {
-      ...DEFAULTS,
-      ...raw,
-      // schedule 是嵌套对象，浅合并会把缺省字段丢掉（例如旧配置只有 mode）
-      schedule: { ...DEFAULTS.schedule, ...(raw?.schedule ?? {}) },
-      // 不按白名单过滤：真实可选目录来自镜像站，用户也可能自建目录。
-      // 这里只丢掉明显不合法的值，避免脏配置把同步任务带偏。
-      paths: Array.isArray(raw?.paths)
-        ? raw.paths.filter(p => typeof p === 'string' && p !== '' && !p.startsWith('/') && !p.includes('..'))
-        : DEFAULTS.paths,
-    }
+    raw = JSON.parse(readFileSync(configPath(), 'utf8'))
   }
   catch {
-    return { ...DEFAULTS }
+    // 配置文件损坏或不存在：回退默认值，由调用方决定是否重新保存
+    raw = {}
   }
+  const config = {
+    ...DEFAULTS,
+    ...raw,
+    // schedule 是嵌套对象，浅合并会把缺省字段丢掉（例如旧配置只有 mode）
+    schedule: { ...DEFAULTS.schedule, ...(raw?.schedule ?? {}) },
+    // 不按白名单过滤：真实可选目录来自镜像站，用户也可能自建目录。
+    // 这里只丢掉明显不合法的值，避免脏配置把同步任务带偏。
+    paths: Array.isArray(raw?.paths)
+      ? raw.paths.filter(p => typeof p === 'string' && p !== '' && !p.startsWith('/') && !p.includes('..'))
+      : DEFAULTS.paths,
+  }
+  if (config.paths.length === 0) {
+    // 应用里没有目录配置时，用小雅元数据目录里的 scan-paths.txt 初始化
+    const imported = importScanPathsFromMedia()
+    if (imported.length > 0) {
+      config.paths = imported
+      try {
+        mkdirSync(dirname(configPath()), { recursive: true })
+        writeFileSync(configPath(), JSON.stringify(config, null, 2), { mode: 0o600 })
+      }
+      catch {
+        // 写盘失败仍返回导入结果，下次读取会再次尝试
+      }
+    }
+  }
+  return config
 }
 
 /**

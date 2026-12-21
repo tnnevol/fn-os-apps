@@ -516,6 +516,31 @@ test('元数据同步：自建目录能保存并回读（不按固定清单过�
   )
 })
 
+test('元数据同步：无配置时从 xiaoya/scan-paths.txt 导入，已有配置后不再读取', async () => {
+  const meta = await import('../app/server/sync/metadata.mjs')
+  const scanDir = join(paths.mediaRoot, 'xiaoya')
+  const scanFile = join(scanDir, 'scan-paths.txt')
+  const syncFile = join(paths.stateDir, 'sync.json')
+  writeFileSync(join(paths.stateDir, 'media-dir.json'), JSON.stringify({ root: paths.mediaRoot, subdir: '' }))
+  rmSync(syncFile, { force: true })
+  rmSync(scanFile, { force: true })
+  mkdirSync(scanDir, { recursive: true })
+  writeFileSync(scanFile, '# comment\n电影\n每日更新/电影\n电影\n../etc\n')
+
+  try {
+    assert.deepEqual(meta.readSyncConfig().paths, ['电影', '每日更新/电影'])
+    assert.deepEqual(JSON.parse(readFileSync(syncFile, 'utf8')).paths, ['电影', '每日更新/电影'])
+
+    // 应用里已有配置后，不再读 scan-paths.txt
+    writeFileSync(scanFile, '新目录\n')
+    assert.deepEqual(meta.readSyncConfig().paths, ['电影', '每日更新/电影'])
+  }
+  finally {
+    rmSync(syncFile, { force: true })
+    rmSync(scanFile, { force: true })
+  }
+})
+
 test('元数据同步：新装默认不勾任何目录，空目录不允许开启', async () => {
   const meta = await import('../app/server/sync/metadata.mjs')
   const { writeFileSync, mkdirSync } = await import('node:fs')
