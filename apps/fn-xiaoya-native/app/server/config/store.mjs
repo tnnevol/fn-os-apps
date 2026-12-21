@@ -164,6 +164,43 @@ const flags = [
 const byKey = new Map(fields.map(f => [f.key, f]))
 const flagByKey = new Map(flags.map(f => [f.key, f]))
 
+/** 凭据来源记录文件；只存渠道标签，不存敏感值。 */
+const SOURCE_FILE = 'credential_sources.json'
+
+function sourcePath() {
+  return join(configDir, SOURCE_FILE)
+}
+
+function readSources() {
+  try {
+    const raw = JSON.parse(readFileSync(sourcePath(), 'utf8'))
+    return raw !== null && typeof raw === 'object' ? raw : {}
+  }
+  catch {
+    return {}
+  }
+}
+
+function writeSources(sources) {
+  mkdirSync(configDir, { recursive: true })
+  writeFileSync(sourcePath(), JSON.stringify(sources, null, 2), { mode: 0o600 })
+}
+
+/** 记录某个凭据是通过什么渠道写入的。 */
+export function recordCredentialSource(key, source) {
+  if (!byKey.has(key)) return
+  const sources = readSources()
+  sources[key] = String(source)
+  writeSources(sources)
+}
+
+function clearCredentialSource(key) {
+  const sources = readSources()
+  if (sources[key] === undefined) return
+  delete sources[key]
+  writeSources(sources)
+}
+
 /** 读取单个文件内容；不存在返回 ''。 */
 function readFile(name) {
   const path = join(configDir, name)
@@ -207,11 +244,18 @@ function mask(value) {
 export function readConfig() {
   const values = {}
   const secrets = {}
+  const sources = readSources()
   for (const field of fields) {
     const raw = readFile(field.file)
     if (field.kind === SECRET) {
       values[field.key] = ''
-      secrets[field.key] = { configured: raw !== '', masked: mask(raw), updatedAt: fileMtime(field.file) }
+      secrets[field.key] = {
+        configured: raw !== '',
+        masked: mask(raw),
+        updatedAt: fileMtime(field.file),
+        // 旧配置没有记录来源时明确标记，不伪造“手动填写”
+        source: raw === '' ? '' : (sources[field.key] ?? '未记录（旧配置）'),
+      }
     }
     else {
       values[field.key] = raw
@@ -248,7 +292,8 @@ function fileMtime(name) {
  * @param {Record<string, string>} patch
  * @returns {{updated: string[], cleared: string[]}}
  */
-export function writeConfig(patch) {
+export function writeConfig(patch, options = {}) {
+  const source = typeof options.source === 'string' && options.source !== '' ? options.source : '手动填写'
   const updated = []
   const cleared = []
   for (const [key, rawValue] of Object.entries(patch)) {
@@ -263,6 +308,7 @@ export function writeConfig(patch) {
     const value = rawValue.trim()
     if (value === '') {
       rmSync(join(configDir, field.file), { force: true })
+      if (field.kind === SECRET) clearCredentialSource(key)
       cleared.push(key)
       continue
     }
@@ -270,6 +316,7 @@ export function writeConfig(patch) {
     if (problem !== undefined) throw badRequest(problem, `请在「账号配置」中重新填写${field.label}`)
     // 密钥文件统一 600：同机其它用户不应读到网盘凭据
     writeAtomic(field.file, value, field.kind === SECRET ? 0o600 : 0o644)
+    if (field.kind === SECRET) recordCredentialSource(key, source)
     updated.push(key)
   }
 

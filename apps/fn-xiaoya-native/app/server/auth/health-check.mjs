@@ -77,7 +77,7 @@ async function checkRefreshToken() {
       try {
         if (next !== token) {
           const { writeConfig } = await import('../config/store.mjs')
-          writeConfig({ refreshToken: next })
+          writeConfig({ refreshToken: next }, { source: readConfig().secrets.refreshToken.source || '自动刷新' })
         }
       }
       catch {

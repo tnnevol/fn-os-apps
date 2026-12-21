@@ -52,6 +52,9 @@
     multiline: boolean
     placeholder: string
     value: string
+    /** 授权渠道，只读展示 */
+    source?: string
+    readonly?: boolean
     /**
      * 这一行对应的凭据检测项。
      *
@@ -77,7 +80,24 @@
       secret: true,
       multiline,
       placeholder,
-      value: ''
+      value: '',
+      source: secret?.source ?? ''
+    }
+  }
+
+  /** 只读的授权渠道行。 */
+  function sourceRow(key: string, label: string): CredentialRow {
+    const secret = config.value.secrets[key]
+    return {
+      key: `source:${key}`,
+      label,
+      masked: secret?.source || (secret?.configured === true ? '未记录（旧配置）' : '—'),
+      configured: secret?.configured === true,
+      secret: false,
+      multiline: false,
+      placeholder: '',
+      value: '',
+      readonly: true
     }
   }
 
@@ -116,22 +136,33 @@
       ),
       healthKey: 'openToken'
     },
-    plainRow('transferFolderId', '转存目录 ID', '必须 40 位；阿里云盘资源库中转存目录的 folder id')
+    plainRow('transferFolderId', '转存目录 ID', '必须 40 位；阿里云盘资源库中转存目录的 folder id'),
+    sourceRow('refreshToken', 'Refresh Token 授权渠道'),
+    sourceRow('openToken', 'Open Token 授权渠道')
   ])
 
   const pan115Rows = computed<CredentialRow[]>(() => [
     {
       ...secretRow('cookie115', '115 Cookie', 'UID=...; CID=...; SEID=...', true),
       healthKey: 'pan115'
-    }
+    },
+    sourceRow('cookie115', '授权渠道')
   ])
 
   const quarkRows = computed<CredentialRow[]>(() => [
-    { ...secretRow('cookieQuark', '夸克 Cookie', '需包含 __pus 或 __kp', true), healthKey: 'quark' }
+    {
+      ...secretRow('cookieQuark', '夸克 Cookie', '需包含 __pus 或 __kp', true),
+      healthKey: 'quark'
+    },
+    sourceRow('cookieQuark', '授权渠道')
   ])
 
   const ucRows = computed<CredentialRow[]>(() => [
-    { ...secretRow('cookieUc', 'UC Cookie', '需包含 __pus / __kp / __puus', true), healthKey: 'uc' }
+    {
+      ...secretRow('cookieUc', 'UC Cookie', '需包含 __pus / __kp / __puus', true),
+      healthKey: 'uc'
+    },
+    sourceRow('cookieUc', '授权渠道')
   ])
 
   /**
@@ -653,7 +684,9 @@
             <ElTableColumn label="值" min-width="180">
               <template #default="{ row }">
                 <div class="pan__value-cell">
+                  <span v-if="row.readonly" class="pan__source">{{ row.masked || '—' }}</span>
                   <EditableValue
+                    v-else
                     :label="row.label"
                     :masked="row.masked"
                     :configured="row.configured"
@@ -1046,5 +1079,11 @@
       opacity: 1;
       transform: scale(1);
     }
+  }
+
+  .pan__source {
+    font-size: 12px;
+    color: var(--el-text-color-regular);
+    white-space: pre-wrap;
   }
 </style>

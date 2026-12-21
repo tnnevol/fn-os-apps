@@ -45,6 +45,13 @@ test('配置：写入合法 Token 后落盘、掩码读取且不回显明文', (
   assert.match(config.secrets.refreshToken.masked, /^\*+$|^\w{4}\*+/)
 })
 
+test('配置：记录凭据授权渠道，清除时一同清除', () => {
+  store.writeConfig({ cookieUc: '__pus=test-source; __kp=test-source' }, { source: 'UC 扫码' })
+  assert.equal(store.readConfig().secrets.cookieUc.source, 'UC 扫码')
+  store.writeConfig({ cookieUc: '' })
+  assert.equal(store.readConfig().secrets.cookieUc.source, '')
+})
+
 test('授权：115 Cookie 对象按 K=V; K=V 拼接并落盘', () => {
   // 上游返回的是对象，小雅要求字符串；这里直接验证拼接结果的形状
   const cookie = { CID: 'abc', SEID: 'def', UID: '123' }

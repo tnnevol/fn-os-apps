@@ -31,7 +31,10 @@ export interface HealthInfo extends SystemContext {
 /** 配置读取结果。 */
 export interface ConfigState {
   values: Record<string, string>
-  secrets: Record<string, { configured: boolean; masked: string; updatedAt: string | null }>
+  secrets: Record<
+    string,
+    { configured: boolean; masked: string; updatedAt: string | null; source?: string }
+  >
   switches: Record<string, boolean>
 }
 

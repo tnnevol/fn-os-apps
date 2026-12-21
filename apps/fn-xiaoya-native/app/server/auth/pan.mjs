@@ -130,7 +130,7 @@ export async function pollAlipanQr(sessionId) {
     // 只拿到 access token 时无法长期使用，让用户知道需要重试
     return { status: 'confirmed', saved: false, message: '未获取到 Refresh Token，请重新扫码' }
   }
-  const result = writeConfig({ refreshToken: tokens.refreshToken })
+  const result = writeConfig({ refreshToken: tokens.refreshToken }, { source: '阿里云盘 App 扫码' })
   session.saved = true
   aliSessions.set(sessionId, session)
   return { status: 'confirmed', saved: true, updated: result.updated, hasRefreshToken: true }
@@ -276,7 +276,8 @@ export async function poll115Qr(sessionId) {
 
   session.cookie = cookie
   // 直接落盘：写入 115_cookie.txt（600 权限），与手工填写的结果完全一致
-  const result = writeConfig({ cookie115: cookie })
+  const appLabel = QRCODE_APPS.find(app => app.value === session.app)?.label ?? session.app
+  const result = writeConfig({ cookie115: cookie }, { source: `115 扫码（${appLabel}）` })
   return { status: 'confirmed', saved: true, updated: result.updated }
 }
 

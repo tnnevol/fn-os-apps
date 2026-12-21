@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { badRequest, notFound, serverError } from '../http/respond.mjs'
 import { configDir } from '../paths.mjs'
+import { recordCredentialSource } from '../config/store.mjs'
 
 /** 会话有效期：与网盘授权页其它二维码一致。 */
 const SESSION_TTL_MS = 5 * 60 * 1000
@@ -287,6 +288,7 @@ export async function pollTvTokenQr(id) {
 
   mkdirSync(configDir, { recursive: true })
   writeFileSync(join(configDir, 'myopentoken.txt'), refreshToken, { mode: 0o600 })
+  recordCredentialSource('openToken', 'TV Token 扫码')
   writeFileSync(join(configDir, 'open_tv_token_url.txt'), `${TV_TOKEN_ENDPOINT}\n`, { mode: 0o644 })
   writeOpenTokenMode('tv')
   sessions.delete(id)
