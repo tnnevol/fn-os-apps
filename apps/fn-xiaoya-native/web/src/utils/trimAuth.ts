@@ -191,6 +191,25 @@ export async function isHostAvailable(): Promise<boolean> {
 }
 
 /**
+ * 当前环境是否支持打开文件/文件管理器。
+ *
+ * NAS iframe 与 NAS App 的 SDK runtime 分别为 desktop/mobile；
+ * 独立 Web 为 web，应隐藏打开按钮，而不是点击后才报错。
+ *
+ * @returns 是否支持打开
+ */
+export async function canOpenHostFiles(): Promise<boolean> {
+  const sdk = await getSdk()
+  if (sdk === null) return false
+  try {
+    const caps = await sdk.getHostCapabilities()
+    return caps.runtime === 'desktop' || caps.runtime === 'mobile'
+  } catch {
+    return false
+  }
+}
+
+/**
  * 打开飞牛目录选择器，让管理员授权目录。
  *
  * 标题由组件在调用时通过 SDK 参数传入，这里不再接收入参。
@@ -387,6 +406,46 @@ export async function openPathInFileManager(
       const fresh = await getSdk()
       if (fresh !== null) {
         await withRejectTimeout(fresh.openFileManager(path), 15_000)
+        return { supported: true }
+      }
+    } catch (retryError) {
+      return {
+        supported: false,
+        reason: retryError instanceof Error ? retryError.message : String(retryError)
+      }
+    }
+    return { supported: false, reason: '无法连接飞牛宿主，请刷新页面后重试' }
+  }
+}
+
+/**
+ * 让系统按文件类型打开文件。
+ *
+ * @param {string} path 宿主机绝对路径
+ * @returns {Promise<{supported: boolean, reason?: string}>} 是否成功调用
+ */
+export async function openFileInHost(
+  path: string
+): Promise<{ supported: boolean; reason?: string }> {
+  if (typeof path !== 'string' || path === '') {
+    return { supported: false, reason: '路径为空' }
+  }
+  const sdk = await getSdk()
+  if (sdk === null) {
+    return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
+  }
+  if (sdk.isWeb === true && sdk.isStandaloneWeb === true) {
+    return { supported: false, reason: '请在飞牛桌面中打开本应用后再打开文件' }
+  }
+  try {
+    await withRejectTimeout(sdk.openFile(path), 15_000)
+    return { supported: true }
+  } catch {
+    try {
+      sdkPromise = null
+      const fresh = await getSdk()
+      if (fresh !== null) {
+        await withRejectTimeout(fresh.openFile(path), 15_000)
         return { supported: true }
       }
     } catch (retryError) {

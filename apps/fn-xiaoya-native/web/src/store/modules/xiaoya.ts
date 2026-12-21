@@ -22,6 +22,7 @@ import {
   type MetadataTask,
   type TvConnectorStatus
 } from '@/api/xiaoya'
+import { canOpenHostFiles } from '@/utils/trimAuth'
 
 export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
   /** 元数据目录 */
@@ -31,6 +32,8 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
   /** 账号授权汇总 */
   const authConfigured = ref(0)
   const authLoaded = ref(false)
+  /** 当前宿主是否支持文件管理器/打开文件；独立 Web 为 false */
+  const hostOpenSupported = ref(false)
 
   /** 容器 */
   const alist = ref<AlistStatus | null>(null)
@@ -63,6 +66,10 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
     } catch {
       // 失败时保留上一次已知状态，避免网络抖动把入口又弹出来
     }
+  }
+
+  async function refreshHostOpenSupport() {
+    hostOpenSupported.value = await canOpenHostFiles()
   }
 
   async function refreshAuth() {
@@ -169,6 +176,7 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
     mediaPath,
     authConfigured,
     authLoaded,
+    hostOpenSupported,
     alist,
     tv,
     compose,
@@ -178,6 +186,7 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
     runningTask,
     refreshMedia,
     refreshAuth,
+    refreshHostOpenSupport,
     refreshAlist,
     refreshTv,
     refreshCompose,

@@ -20,7 +20,7 @@
   defineOptions({ name: 'TasksPanel' })
 
   const xiaoyaStore = useXiaoyaStore()
-  const { tasks } = storeToRefs(xiaoyaStore)
+  const { tasks, hostOpenSupported } = storeToRefs(xiaoyaStore)
 
   /** 插槽行收敛：ElTable 的 row 是 DefaultRow，无法从 :data 反推元素类型。 */
   function asTask(row: unknown): MetadataTask {
@@ -299,7 +299,7 @@
           <ElDescriptionsItem v-if="detail.remotePath" label="小雅路径">
             <code class="tasks__path">{{ detail.remotePath }}</code>
           </ElDescriptionsItem>
-          <ElDescriptionsItem v-if="detail.downloadDir" label="下载目录">
+          <ElDescriptionsItem v-if="detail.downloadDir && hostOpenSupported" label="下载目录">
             <ElLink type="primary" :underline="false" @click="openDownloadDir(detail.downloadDir!)">
               {{ detail.downloadDir }}
             </ElLink>

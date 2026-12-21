@@ -10,9 +10,11 @@
 -->
 <script setup lang="ts">
   import { onMounted, ref } from 'vue'
+  import { storeToRefs } from 'pinia'
+  import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { Document, Folder, MoreFilled } from '@element-plus/icons-vue'
-  import { openPathInFileManager, showPathDetails } from '@/utils/trimAuth'
+  import { openFileInHost, openPathInFileManager } from '@/utils/trimAuth'
   import {
     createMediaFolder,
     deleteMediaEntry,
@@ -22,6 +24,9 @@
   } from '@/api/xiaoya'
 
   const props = defineProps<{ root: string }>()
+
+  const xiaoyaStore = useXiaoyaStore()
+  const { hostOpenSupported } = storeToRefs(xiaoyaStore)
 
   /**
    * 用飞牛文件管理器打开条目。
@@ -38,7 +43,7 @@
     const result =
       entry.type === 'dir'
         ? await openPathInFileManager(entry.path)
-        : await showPathDetails(entry.path)
+        : await openFileInHost(entry.path)
     if (!result.supported) {
       ElMessage.warning(result.reason ?? `无法打开：${entry.path}`)
     }
@@ -170,6 +175,7 @@
 
   onMounted(() => {
     void load(props.root)
+    if (!hostOpenSupported.value) void xiaoyaStore.refreshHostOpenSupport()
   })
 
   defineExpose({ reload: () => load(current.value || props.root) })
@@ -239,7 +245,13 @@
       </ElTableColumn>
       <ElTableColumn label="操作" width="200" fixed="right">
         <template #default="{ row }">
-          <ElButton size="small" text type="primary" @click="openEntry(asEntry(row))">
+          <ElButton
+            v-if="hostOpenSupported"
+            size="small"
+            text
+            type="primary"
+            @click="openEntry(asEntry(row))"
+          >
             打开
           </ElButton>
           <ElButton size="small" text type="danger" @click="remove(asEntry(row))"> 删除 </ElButton>
