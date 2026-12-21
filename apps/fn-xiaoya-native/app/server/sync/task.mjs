@@ -159,17 +159,35 @@ export function startSync() {
 /** 同步主流程。 */
 async function runSync(mediaBase, config) {
   try {
-    const scan = await fetchScanEntries(
-      mediaBase,
-      config.paths,
-      ({ pages, entries: count }) => {
-        writeState({
-          stage: 'scanning',
-          message: `正在扫描目录：${pages} 个目录，${count} 个文件`,
-        })
-      },
-      config.mirror,
-    )
+    // 扫描可能持续很久：定期写一条应用日志，避免只有「开始同步」一条
+    let scanPages = 0
+    let scanEntries = 0
+    let lastScanLog = 0
+    const scanHeartbeat = setInterval(() => {
+      if (Date.now() - lastScanLog < 15_000) return
+      lastScanLog = Date.now()
+      log(`扫描中：${scanPages} 个目录，${scanEntries} 个文件`)
+    }, 15_000)
+
+    let scan
+    try {
+      scan = await fetchScanEntries(
+        mediaBase,
+        config.paths,
+        ({ pages, entries: count }) => {
+          scanPages = pages
+          scanEntries = count
+          writeState({
+            stage: 'scanning',
+            message: `正在扫描目录：${pages} 个目录，${count} 个文件`,
+          })
+        },
+        config.mirror,
+      )
+    }
+    finally {
+      clearInterval(scanHeartbeat)
+    }
     if (!scan.ok) {
       log(`拉取列表失败：${scan.reason}`)
       writeState({ status: 'failed', stage: 'failed', finishedAt: Date.now(), message: scan.reason })
@@ -209,6 +227,12 @@ async function runSync(mediaBase, config) {
     let failed = 0
     writeState({ skipped: entries.length - pending.length })
 
+    log(`开始下载：本次需要处理 ${pending.length} 个文件，并发 ${Math.min(config.count, pending.length)}`)
+    // 文件可能很大，单文件下载期间没有逐文件日志；每 30 秒补一条总进度
+    const downloadHeartbeat = setInterval(() => {
+      log(`下载进度：${done}/${pending.length}，新增 ${downloaded}，失败 ${failed}`)
+    }, 30_000)
+
     // 固定并发，避免对小雅站点造成过大压力
     const queue = [...pending]
     const workers = Array.from({ length: Math.min(config.count, queue.length) }, async () => {
@@ -240,6 +264,7 @@ async function runSync(mediaBase, config) {
     })
 
     await Promise.all(workers)
+    clearInterval(downloadHeartbeat)
 
     const pruned = pruneMeta(mediaBase)
     if (pruned > 0) log(`删除失效的 strm 标记 ${pruned} 个`)

@@ -289,7 +289,8 @@ export async function fetchScanEntries(mediaBase, paths, onProgress, mirror = ''
         return { ok: false, reason: `目录数量超过 ${MAX_PAGES}，请改选更具体的子目录`, entries }
       }
       entries.push(...result.files)
-      if (typeof onProgress === 'function' && pages % 100 === 0) {
+      // 每 10 个目录回报一次：面板进度与日志心跳都不至于长时间不动
+      if (typeof onProgress === 'function' && pages % 10 === 0) {
         onProgress({ pages, entries: entries.length })
       }
       if (current.depth >= MAX_DEPTH) continue
