@@ -201,12 +201,15 @@ export async function isHostAvailable(): Promise<boolean> {
 export async function canOpenHostFiles(): Promise<boolean> {
   const sdk = await getSdk()
   if (sdk === null) return false
-  try {
-    const caps = await sdk.getHostCapabilities()
-    return caps.runtime === 'desktop' || caps.runtime === 'mobile'
-  } catch {
-    return false
-  }
+  /*
+   * 不能用 getHostCapabilities().runtime 判断：飞牛 iframe 的 SYN-ACK
+   * 里 host.runtime 可能报 "web"，但页面实际仍可调用 openFileManager。
+   * 按 SDK 环境字段判断：
+   * - NAS iframe：isWeb=true,  isStandaloneWeb=false；
+   * - NAS App：  isWeb=false, isStandaloneWeb=false；
+   * - 独立 Web： isWeb=true,  isStandaloneWeb=true。
+   */
+  return sdk.isStandaloneWeb === false
 }
 
 /**

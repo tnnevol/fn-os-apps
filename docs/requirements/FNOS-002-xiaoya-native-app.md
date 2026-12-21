@@ -214,4 +214,5 @@ lastVerified: 2026-12-15
 | 2026-12-21 | 元数据任务列表去轮询：任务列表统一由 Pinia store 维护任务 SSE，元数据页/运行概览按 keep-alive 激活连接、隐藏断开；任务面板只保留详情 SSE |
 | 2026-12-21 | SDK 打开能力按宿主 runtime 判断：NAS iframe/NAS App 显示并使用 openFileManager/openFile，独立 Web 隐藏打开按钮；远程目录链接同样隐藏 |
 | 2026-12-21 | 二维码扫码状态改为 SSE：115/阿里/TV 各一条事件流，服务端内部轮询，终态/失效只推一次并停止；前端移除 2.5s 定时轮询，页面隐藏断开、激活重连 |
+| 2026-12-21 | 打开按钮改按 SDK `isWeb/isStandaloneWeb` 判断（iframe/App 显示，独立 Web 隐藏）；飞牛 iframe 的 host.runtime 可能误报 web，不能据此隐藏 |
 | 2026-12-21 | 同步目录无应用配置时自动导入 `xiaoya/scan-paths.txt`（忽略注释/非法路径并写入 sync.json）；应用已有目录配置后不再读取该文件 |
