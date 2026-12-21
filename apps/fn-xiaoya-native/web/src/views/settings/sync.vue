@@ -578,6 +578,14 @@
     return Math.min(100, Math.max(0, state.value.progress ?? 0))
   })
 
+  /** 扫描阶段没有可计算的总数，用不确定进度条表示正在工作。 */
+  const isScanning = computed(
+    () => state.value.status === 'running' && state.value.stage === 'scanning'
+  )
+
+  /** 状态表只显示百分比；扫描阶段显示“扫描中”，不显示 0%。 */
+  const progressText = computed(() => (isScanning.value ? '扫描中' : `${progressPercent.value}%`))
+
   function startSyncStream() {
     syncStream?.close()
     // 状态由 SSE 推送，扫描/下载/完成都会即时更新，不再轮询
@@ -813,6 +821,7 @@
 
       <ElProgress
         :percentage="progressPercent"
+        :indeterminate="isScanning"
         :status="
           state.status === 'failed'
             ? 'exception'
@@ -822,7 +831,7 @@
         "
         :stroke-width="8"
         :show-text="false"
-        style="margin-bottom: 16px"
+        class="sync__progress"
       />
 
       <ElDescriptions :column="2" size="small" border>
@@ -832,8 +841,7 @@
           </ElTag>
         </ElDescriptionsItem>
         <ElDescriptionsItem label="进度">
-          {{ state.done }} / {{ state.total || '—' }}
-          <span class="sync__progress-percent">{{ progressPercent }}%</span>
+          <span class="sync__progress-percent">{{ progressText }}</span>
         </ElDescriptionsItem>
         <ElDescriptionsItem label="已更新">
           {{ state.downloaded }}
@@ -874,8 +882,11 @@
     flex-direction: column;
     gap: 20px;
 
+    &__progress {
+      margin: 16px 0;
+    }
+
     &__progress-percent {
-      margin-left: 8px;
       color: var(--el-text-color-secondary);
     }
 
