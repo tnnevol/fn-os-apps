@@ -544,24 +544,44 @@ export async function syncEntry(mediaBase, entry, config) {
  * 线上文件更新后旧 meta 不再匹配，会一直残留；
  * 这里按「同目录下 meta 前缀」清理，避免长期堆积。
  */
-export function pruneMeta(mediaBase) {
-  // 简化实现：只在实际同步过的目录里递归查找，避免遍历整个媒体库
+export function pruneMeta(mediaBase, dirs = null) {
   let removed = 0
-  const walk = (dir) => {
+  /** 只检查一个目录的直接子文件，不递归。 */
+  const pruneDir = (dir) => {
     if (!existsSync(dir)) return
     for (const name of readdirNames(dir)) {
       const full = join(dir, name)
       try {
-        if (statSync(full).isDirectory()) {
-          walk(full)
-          continue
-        }
+        if (statSync(full).isDirectory()) continue
         // 形如 x.strm.12345.meta，且对应 strm 已不存在时删除
         const match = /^(.+\.strm)\.\d+\.meta$/.exec(name)
         if (match && !existsSync(join(dir, match[1]))) {
           unlinkSync(full)
           removed += 1
         }
+      }
+      catch {
+        // 单个文件异常不影响整体清理
+      }
+    }
+  }
+  /*
+   * 同步任务传入本次扫描到 strm 的目录，只查这些目录；
+   * 不再递归遍历整个 xiaoya 树，避免每次同步扫全盘。
+   */
+  if (dirs !== null) {
+    for (const dir of dirs) pruneDir(join(mediaBase, dir))
+    return removed
+  }
+  // 兼容直接调用（测试/旧路径）：保留递归行为
+  const walk = (dir) => {
+    if (!existsSync(dir)) return
+    for (const name of readdirNames(dir)) {
+      const full = join(dir, name)
+      try {
+        if (statSync(full).isDirectory()) { walk(full); continue }
+        const match = /^(.+\.strm)\.\d+\.meta$/.exec(name)
+        if (match && !existsSync(join(dir, match[1]))) { unlinkSync(full); removed += 1 }
       }
       catch {
         // 单个文件异常不影响整体清理

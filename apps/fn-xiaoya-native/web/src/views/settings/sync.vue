@@ -680,7 +680,7 @@
         <ElFormItem label="并发数">
           <ElInputNumber v-model="form.count" :min="limits.min" :max="limits.max" />
           <span v-if="capacity" class="sync__hint">
-            推荐 <strong>{{ capacity.recommended }}</strong>
+            实际磁盘并发最高 4，推荐 <strong>{{ capacity.recommended }}</strong>
             <ElButton
               v-if="form.count !== capacity.recommended"
               link

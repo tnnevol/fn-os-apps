@@ -232,15 +232,21 @@ async function runSync(mediaBase, config) {
     let failed = 0
     writeState({ skipped: entries.length - pending.length })
 
-    log(`开始下载：本次需要处理 ${pending.length} 个文件，并发 ${Math.min(config.count, pending.length)}`)
     // 文件可能很大，单文件下载期间没有逐文件日志；每 30 秒补一条总进度
     const downloadHeartbeat = setInterval(() => {
       log(`下载进度：${done}/${pending.length}，新增 ${downloaded}，失败 ${failed}`)
     }, 30_000)
 
+    /*
+     * 网络并发由用户配置，但磁盘写入必须再收一层：
+     * 16 个并发同时落盘会把机械盘/低端 SSD 的 IO 拉到满载，
+     * 影响 NAS 上其它服务。这里硬性限制在 4 路。
+     */
+    const ioConcurrency = Math.min(config.count, 4)
+    log(`开始下载：本次需要处理 ${pending.length} 个文件，实际并发 ${ioConcurrency}（磁盘 I/O 保护）`)
     // 固定并发，避免对小雅站点造成过大压力
     const queue = [...pending]
-    const workers = Array.from({ length: Math.min(config.count, queue.length) }, async () => {
+    const workers = Array.from({ length: Math.min(ioConcurrency, queue.length) }, async () => {
       while (queue.length > 0) {
         const entry = queue.shift()
         if (entry === undefined) return
@@ -275,7 +281,10 @@ async function runSync(mediaBase, config) {
       clearInterval(downloadHeartbeat)
     }
 
-    const pruned = pruneMeta(mediaBase)
+    const touchedDirs = new Set(
+      entries.filter(entry => entry.name.toLowerCase().endsWith('.strm')).map(entry => entry.dir)
+    )
+    const pruned = pruneMeta(mediaBase, touchedDirs)
     if (pruned > 0) log(`删除失效的 strm 标记 ${pruned} 个`)
     log(`同步完成：更新 ${downloaded} 个，失败 ${failed} 个`)
     writeState({
