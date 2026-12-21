@@ -12,7 +12,16 @@
 -->
 
 <script setup lang="ts">
-  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+  import {
+    computed,
+    nextTick,
+    onActivated,
+    onDeactivated,
+    onMounted,
+    onUnmounted,
+    ref,
+    watch
+  } from 'vue'
   import { storeToRefs } from 'pinia'
   import { useRouter } from 'vue-router'
   import { useXiaoyaStore } from '@/store/modules/xiaoya'
@@ -36,6 +45,8 @@
   } from '@/api/xiaoya'
 
   defineOptions({ name: 'SettingsSync' })
+
+  const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 
   const router = useRouter()
   const xiaoyaStore = useXiaoyaStore()
@@ -567,6 +578,24 @@
     return Math.min(100, Math.max(0, state.value.progress ?? 0))
   })
 
+  function startSyncStream() {
+    syncStream?.close()
+    // 状态由 SSE 推送，扫描/下载/完成都会即时更新，不再轮询
+    syncStream = new EventSource(eventStreamUrl('/api/events/sync'))
+    syncStream.addEventListener('snapshot', (event) => {
+      try {
+        state.value = JSON.parse((event as MessageEvent).data) as SyncState
+      } catch {
+        // 忽略单条异常
+      }
+    })
+  }
+
+  function stopSyncStream() {
+    syncStream?.close()
+    syncStream = undefined
+  }
+
   onMounted(async () => {
     await load()
     // 先测速并选中默认镜像，再加载目录树，保证树使用同一个镜像
@@ -578,19 +607,28 @@
         treeData.value = nodes
       })
       .catch(() => undefined)
-    // 状态由 SSE 推送，扫描/下载/完成都会即时更新，不再轮询
-    syncStream = new EventSource(eventStreamUrl('/api/events/sync'))
-    syncStream.addEventListener('snapshot', (event) => {
-      try {
-        state.value = JSON.parse((event as MessageEvent).data) as SyncState
-      } catch {
-        // 忽略单条异常
-      }
-    })
+    if (props.active) startSyncStream()
+  })
+
+  watch(
+    () => props.active,
+    (active) => {
+      if (active) startSyncStream()
+      else stopSyncStream()
+    }
+  )
+
+  onDeactivated(() => {
+    // keep-alive 缓存后不再维持同步 SSE
+    stopSyncStream()
+  })
+
+  onActivated(() => {
+    if (props.active) startSyncStream()
   })
 
   onUnmounted(() => {
-    syncStream?.close()
+    stopSyncStream()
   })
 </script>
 

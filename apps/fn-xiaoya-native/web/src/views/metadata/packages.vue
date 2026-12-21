@@ -159,14 +159,27 @@
 
   let busyTimer: ReturnType<typeof setInterval> | undefined
 
+  function startBusyTimer() {
+    if (busyTimer !== undefined) return
+    busyTimer = setInterval(() => void xiaoyaStore.refreshTasks(), 5_000)
+  }
+
+  function stopBusyTimer() {
+    if (busyTimer === undefined) return
+    clearInterval(busyTimer)
+    busyTimer = undefined
+  }
+
   onMounted(() => {
     void load()
-    busyTimer = setInterval(() => void xiaoyaStore.refreshTasks(), 5_000)
+    startBusyTimer()
   })
 
-  onUnmounted(() => {
-    if (busyTimer !== undefined) clearInterval(busyTimer)
-  })
+  onActivated(() => startBusyTimer())
+
+  onDeactivated(() => stopBusyTimer())
+
+  onUnmounted(() => stopBusyTimer())
 </script>
 
 <template>
@@ -341,10 +354,10 @@
       任务区放在页面最底部：下载/解压的进度、阶段与日志都在这里，
       与上方的包状态是「操作 → 结果」的关系，分两页反而要来回看。
     -->
-        <TasksPanel />
+        <TasksPanel v-if="activeTab === 'packages'" />
       </ElTabPane>
       <ElTabPane label="元数据同步" name="sync">
-        <SyncPage />
+        <SyncPage :active="activeTab === 'sync'" />
       </ElTabPane>
     </ElTabs>
   </div>

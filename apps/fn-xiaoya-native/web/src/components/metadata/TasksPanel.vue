@@ -145,6 +145,8 @@
   let listStream: EventSource | undefined
   /** 当前详情抽屉的 SSE；切换任务时重建 */
   let detailStream: EventSource | undefined
+  /** 页面被 keep-alive 缓存后，任务流不应继续占用连接 */
+  let wasDeactivated = false
 
   /**
    * 订阅任务列表。
@@ -153,6 +155,7 @@
    * 定时轮询；断线时 EventSource 会自动重连（服务端给了 retry 2000）。
    */
   function startListStream() {
+    listStream?.close()
     listStream = new EventSource(eventStreamUrl('/api/events/tasks'))
     listStream.addEventListener('snapshot', (event) => {
       try {
@@ -198,8 +201,23 @@
     startListStream()
   })
 
+  onDeactivated(() => {
+    wasDeactivated = true
+    listStream?.close()
+    listStream = undefined
+    stopDetailStream()
+  })
+
+  onActivated(() => {
+    if (!wasDeactivated) return
+    wasDeactivated = false
+    startListStream()
+    if (detail.value !== null) startDetailStream(detail.value.id)
+  })
+
   onUnmounted(() => {
     listStream?.close()
+    listStream = undefined
     stopDetailStream()
   })
 </script>

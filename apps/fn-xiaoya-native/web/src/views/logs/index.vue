@@ -8,7 +8,16 @@
   这里只读应用自己的文件，两者不混在一起。
 -->
 <script setup lang="ts">
-  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+  import {
+    computed,
+    nextTick,
+    onActivated,
+    onDeactivated,
+    onMounted,
+    onUnmounted,
+    ref,
+    watch
+  } from 'vue'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import { eventStreamUrl, fetchAppLog } from '@/api/xiaoya'
@@ -161,6 +170,9 @@
     if (el) el.scrollTop = el.scrollHeight
   }
 
+  /** 容器日志只保留尾部，避免长时间跟随 stream 把整个字符串撑爆。 */
+  const MAX_LOG_CHARS = 512 * 1024
+
   /** SSE 连接；页面卸载时关闭，浏览器会自动重连断开的流。 */
   let stream: EventSource | undefined
   const containerStreams: EventSource[] = []
@@ -183,7 +195,7 @@
           size: number
           path: string
         }
-        logs.value = data.logs
+        logs.value = typeof data.logs === 'string' ? data.logs.slice(-MAX_LOG_CHARS) : ''
         available.value = data.available
         reason.value = data.reason ?? ''
         size.value = data.size ?? 0
@@ -210,7 +222,7 @@
           unavailable?: string
           reason?: string
         }
-        if (typeof data.logs === 'string') target.value = data.logs
+        if (typeof data.logs === 'string') target.value = data.logs.slice(-MAX_LOG_CHARS)
         if (data.unavailable) serviceReasons.value[service] = data.unavailable
       } catch {
         // 忽略单条异常
@@ -220,7 +232,8 @@
       try {
         const data = JSON.parse((event as MessageEvent).data) as { line?: string }
         if (typeof data.line !== 'string') return
-        target.value = target.value === '' ? data.line : `${target.value}\n${data.line}`
+        const next = target.value === '' ? data.line : `${target.value}\n${data.line}`
+        target.value = next.length > MAX_LOG_CHARS ? next.slice(-MAX_LOG_CHARS) : next
       } catch {
         // 忽略单条异常
       }
@@ -259,20 +272,49 @@
     }
   }
 
+  let streamsActive = false
+
+  function startStreams() {
+    if (streamsActive) return
+    streamsActive = true
+    stream?.close()
+    startStream()
+    containerStreams.forEach((item) => item.close())
+    containerStreams.length = 0
+    containerStreams.push(startContainerStream('alist', containerLogs))
+    containerStreams.push(startContainerStream('tvtoken', tvLogs))
+  }
+
+  function stopStreams() {
+    if (!streamsActive) return
+    streamsActive = false
+    stream?.close()
+    stream = undefined
+    containerStreams.forEach((item) => item.close())
+    containerStreams.length = 0
+  }
+
   onMounted(() => {
     updateHeight()
     window.addEventListener('resize', updateHeight)
     // 先用 REST 拿一次（SSE 建连前也可能已有日志），再接实时推送
     void load()
-    startStream()
-    containerStreams.push(startContainerStream('alist', containerLogs))
-    containerStreams.push(startContainerStream('tvtoken', tvLogs))
+    startStreams()
+  })
+
+  onActivated(() => {
+    // keep-alive 页面重新可见时才恢复日志流
+    startStreams()
+  })
+
+  onDeactivated(() => {
+    // 页面被缓存后停止 docker logs 跟随，避免后台持续累积内存
+    stopStreams()
   })
 
   onUnmounted(() => {
     window.removeEventListener('resize', updateHeight)
-    stream?.close()
-    containerStreams.forEach((item) => item.close())
+    stopStreams()
   })
 </script>
 
