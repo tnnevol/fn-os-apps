@@ -245,6 +245,12 @@ function ensureTaskListener() {
     if (detailChannel === undefined) return
     scheduleTaskDetailPush(id, detailChannel)
   })
+  // 同步是独立任务引擎；把它的变化也映射到统一任务列表的 sync 条目。
+  syncEvents.on('change', () => {
+    scheduleTaskListPush()
+    const detailChannel = taskDetailChannels.get('sync')
+    if (detailChannel !== undefined) scheduleTaskDetailPush('sync', detailChannel)
+  })
 }
 
 /** 单任务快照（含日志）。 */

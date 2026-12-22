@@ -35,6 +35,9 @@ import { mediaSubdir, resolveMediaDir } from '../trim/media-dir.mjs'
 import { readSign } from '../config/sign.mjs'
 import { appendAppLog } from '../logs/app-log.mjs'
 import { metadataDownloadUrl } from '../alist/connectivity.mjs'
+import { cancelSync, syncSnapshot } from '../sync/task.mjs'
+import { readSyncConfig } from '../sync/metadata.mjs'
+import { replaceLocalStrmFiles } from '../sync/strm.mjs'
 
 const LOG_LIMIT = 400
 const MAX_TASKS_KEPT = 50
@@ -146,6 +149,8 @@ taskEvents.setMaxListeners(0)
 let runningId = null
 /** 已请求取消的任务 id。 */
 const cancelRequests = new Set()
+/** strm 替换任务的取消控制器。 */
+const taskAbortControllers = new Map()
 
 /**
  * 元数据包定义。
@@ -208,7 +213,7 @@ export const PACKAGES = [
 
 const packageByName = new Map(PACKAGES.map(p => [p.name, p]))
 
-const TASK_TYPES = new Set(['download', 'extract', 'download_extract', 'cleanup'])
+const TASK_TYPES = new Set(['download', 'extract', 'download_extract', 'cleanup', 'strm_replace'])
 
 /** 取消信号：在阶段边界抛出，由执行主体捕获后落成 cancelled。 */
 class CancelledError extends Error {}
@@ -289,11 +294,49 @@ function summary(task) {
 
 /** 任务列表，最新在前。 */
 export function listTasks() {
-  return [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt).map(summary)
+  const list = [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt).map(summary)
+  const sync = syncTaskView()
+  if (sync !== null) list.push(sync)
+  return list.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+}
+
+/** 把独立同步状态适配成统一任务列表中的一项。 */
+function syncTaskView() {
+  const state = syncSnapshot()
+  if (state.status === 'idle' && !state.startedAt && !state.finishedAt) return null
+  return {
+    id: 'sync',
+    type: 'sync',
+    label: '元数据同步',
+    package: null,
+    dirs: [],
+    status: state.status === 'running' ? 'running' : state.status === 'succeeded' ? 'succeeded' : state.status === 'cancelled' ? 'cancelled' : 'failed',
+    stage: state.stage,
+    progress: state.progress,
+    done: state.done,
+    total: state.total,
+    downloaded: state.downloaded,
+    skipped: state.skipped,
+    failed: state.failed,
+    message: state.message,
+    createdAt: state.startedAt ?? state.finishedAt ?? 0,
+    startedAt: state.startedAt,
+    finishedAt: state.finishedAt,
+    logCount: state.logs.length,
+  }
 }
 
 /** 单任务详情，支持日志增量读取。 */
 export function getTask(id, { logOffset = 0 } = {}) {
+  if (id === 'sync') {
+    const state = syncSnapshot()
+    const offset = Number.isInteger(logOffset) && logOffset > 0 ? logOffset : 0
+    return {
+      ...syncTaskView(),
+      logs: state.logs.slice(offset),
+      logCursor: offset + state.logs.length,
+    }
+  }
   const task = tasks.get(id)
   if (task === undefined) throw notFound('任务不存在', '请刷新任务列表')
   const offset = Number.isInteger(logOffset) && logOffset > 0 ? logOffset : 0
@@ -563,7 +606,42 @@ export function createTask(input) {
   const { type, package: pkgName } = input ?? {}
   const restart = input?.restart === true
   if (!TASK_TYPES.has(type)) {
-    throw badRequest('不支持的任务类型', '支持：下载、解压、下载并解压、清理压缩包')
+    throw badRequest('不支持的任务类型', '支持：下载、解压、下载并解压、清理压缩包、STRM 批量替换')
+  }
+  if (type === 'strm_replace') {
+    if (resolveMediaDir() === null) throw badRequest('尚未选择元数据目录', '请先授权一个元数据目录')
+    const now = Date.now()
+    const task = {
+      id: randomUUID(),
+      type,
+      package: 'strm_replace',
+      label: 'STRM 批量替换',
+      dirs: [],
+      status: 'pending',
+      stage: 'queued',
+      progress: 0,
+      total: 0,
+      done: 0,
+      changed: 0,
+      failed: 0,
+      message: '已加入队列',
+      logs: [],
+      logSeq: 0,
+      createdAt: now,
+      updatedAt: now,
+      startedAt: null,
+      finishedAt: null,
+    }
+    tasks.set(task.id, task)
+    persist()
+    queueMicrotask(() => {
+      if (runningId === null) void runTask(task)
+      else {
+        patch(task, { status: 'pending', stage: 'queued', message: '已排队，等待前一个任务完成' })
+        log(task, '已加入队列，等待前一个任务完成')
+      }
+    })
+    return summary(task)
   }
   const pkg = packageByName.get(pkgName)
   if (pkg === undefined) throw badRequest(`未知元数据包：${String(pkgName)}`, '请从列表中选择元数据包')
@@ -640,6 +718,7 @@ export function createTask(input) {
 
 /** 请求取消。 */
 export function cancelTask(id) {
+  if (id === 'sync') return cancelSync()
   const task = tasks.get(id)
   if (task === undefined) throw notFound('任务不存在', '请刷新任务列表')
   if (task.status !== 'running' && task.status !== 'pending') {
@@ -652,6 +731,7 @@ export function cancelTask(id) {
     return summary(task)
   }
   cancelRequests.add(id)
+  taskAbortControllers.get(id)?.abort()
   log(task, '收到取消请求，将在当前阶段结束后停止')
   patch(task, { message: '正在取消' })
   return summary(task)
@@ -691,11 +771,55 @@ function checkpoint(task) {
   throw new CancelledError()
 }
 
+/** 执行 STRM 批量替换任务（只读本地配置与本地 strm，不访问远端）。 */
+async function runStrmReplaceTask(task) {
+  const root = resolveMediaDir()
+  if (root === null) throw new Error('尚未选择元数据目录')
+  const config = readSyncConfig()
+  if (config.strmFrom === '' || config.strmTo === '') {
+    throw new Error('请先在同步设置中填写 strm 地址替换的前缀')
+  }
+  const base = join(root, 'xiaoya')
+  const controller = new AbortController()
+  taskAbortControllers.set(task.id, controller)
+  patch(task, { status: 'running', stage: 'replacing', startedAt: Date.now(), message: '开始扫描本地 strm' })
+  let lastProgress = 0
+  const result = await replaceLocalStrmFiles(base, config.strmFrom, config.strmTo, (progress) => {
+    if (Date.now() - lastProgress < 300 && progress.done < progress.total) return
+    lastProgress = Date.now()
+    patch(task, {
+      done: progress.done,
+      total: progress.total,
+      changed: progress.changed,
+      failed: progress.failed,
+      progress: progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 100,
+      message: `已处理 ${progress.done}/${progress.total}`,
+    })
+  }, controller.signal)
+  if (controller.signal.aborted) throw new CancelledError()
+  log(task, `STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个`)
+  patch(task, {
+    status: 'succeeded',
+    stage: 'completed',
+    done: result.done,
+    total: result.total,
+    changed: result.changed,
+    failed: result.failed,
+    progress: 100,
+    message: '批量替换完成',
+    finishedAt: Date.now(),
+  })
+}
+
 /** 执行任务主体。 */
 async function runTask(task) {
   runningId = task.id
   patch(task, { status: 'running', stage: 'starting', startedAt: Date.now(), message: '开始执行' })
   try {
+    if (task.type === 'strm_replace') {
+      await runStrmReplaceTask(task)
+      return
+    }
     const pkg = packageByName.get(task.package)
     if (pkg === undefined) throw new Error('元数据包定义丢失')
     checkpoint(task)
@@ -727,7 +851,7 @@ async function runTask(task) {
   catch (error) {
     // 无论成功失败都清掉配置包的临时解压目录，避免残留占用空间
     cleanupConfigStaging()
-    if (error instanceof CancelledError) {
+    if (error instanceof CancelledError || taskAbortControllers.get(task.id)?.signal.aborted === true) {
       log(task, '任务已取消')
       patch(task, { status: 'cancelled', stage: 'cancelled', message: '任务已取消', finishedAt: Date.now() })
       return
@@ -737,6 +861,7 @@ async function runTask(task) {
     patch(task, { status: 'failed', stage: 'failed', message, finishedAt: Date.now() })
   }
   finally {
+    taskAbortControllers.delete(task.id)
     runningId = null
     persist()
     // 队列中还有任务则继续执行下一个

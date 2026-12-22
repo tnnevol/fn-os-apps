@@ -12,26 +12,14 @@
 -->
 
 <script setup lang="ts">
-  import {
-    computed,
-    nextTick,
-    onActivated,
-    onDeactivated,
-    onMounted,
-    onUnmounted,
-    ref,
-    watch
-  } from 'vue'
+  import { computed, nextTick, onMounted, ref, watch } from 'vue'
   import { storeToRefs } from 'pinia'
   import { useRouter } from 'vue-router'
   import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import {
-    cancelSync,
-    eventStreamUrl,
     fetchSync,
-    fetchSyncState,
     fetchMirrors,
     fetchSyncTree,
     probeMirrors,
@@ -40,13 +28,10 @@
     type SyncConfig,
     type ScheduleConfig,
     type MirrorProbe,
-    type SyncState,
     type SyncTreeNode
   } from '@/api/xiaoya'
 
   defineOptions({ name: 'SettingsSync' })
-
-  const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 
   const router = useRouter()
   const xiaoyaStore = useXiaoyaStore()
@@ -140,50 +125,8 @@
     }
   })
 
-  const state = ref<SyncState>({
-    status: 'idle',
-    startedAt: null,
-    finishedAt: null,
-    total: 0,
-    done: 0,
-    downloaded: 0,
-    skipped: 0,
-    failed: 0,
-    message: '',
-    stage: 'idle',
-    progress: 0,
-    logs: [],
-    running: false
-  })
-
   const saving = ref(false)
   const starting = ref(false)
-  const stopping = ref(false)
-  const loading = ref(false)
-
-  const STATUS_TEXT: Record<string, string> = {
-    idle: '未运行',
-    running: '同步中',
-    succeeded: '已完成',
-    failed: '失败',
-    cancelled: '已停止'
-  }
-
-  function goAppLog() {
-    void router.push('/logs')
-  }
-
-  const statusText = computed(() =>
-    state.value.stage === 'cleaning'
-      ? '清理中'
-      : (STATUS_TEXT[state.value.status] ?? state.value.status)
-  )
-  const statusType = computed(() => {
-    if (state.value.status === 'running') return 'primary'
-    if (state.value.status === 'succeeded') return 'success'
-    if (state.value.status === 'failed') return 'danger'
-    return 'info'
-  })
 
   /** 拉取镜像列表与延迟。 */
   async function loadMirrors() {
@@ -254,17 +197,6 @@
     capacity.value = res.data.capacity ?? null
     if (res.data.limits) limits.value = res.data.limits
     schedule.value = { ...res.data.config.schedule }
-    state.value = res.data.state
-  }
-
-  async function loadState() {
-    loading.value = true
-    try {
-      const res = await fetchSyncState()
-      state.value = res.data
-    } finally {
-      loading.value = false
-    }
   }
 
   /* ── 目录树 ─────────────────────────────────────────── */
@@ -538,77 +470,10 @@
     starting.value = true
     try {
       await runSync()
-      ElMessage.success('同步已开始，可在下方查看进度')
-      await loadState()
+      ElMessage.success('同步已开始，可在任务列表查看进度')
     } finally {
       starting.value = false
     }
-  }
-
-  /** 停止当前同步。 */
-  async function stop() {
-    stopping.value = true
-    try {
-      await cancelSync()
-      ElMessage.success('已发送停止请求，等待当前下载结束')
-      await loadState()
-    } finally {
-      stopping.value = false
-    }
-  }
-
-  /** 同步状态 SSE；页面卸载时关闭。 */
-  let syncStream: EventSource | undefined
-
-  /** 阶段 → ElSteps 的 active 下标。 */
-  const stepActive = computed(() => {
-    switch (state.value.stage) {
-      case 'scanning':
-        return 0
-      case 'diffing':
-        return 1
-      case 'downloading':
-        return 2
-      case 'cleaning':
-        return 3
-      case 'done':
-        return 4
-      default:
-        return 0
-    }
-  })
-
-  /** 总体进度：优先用后端 progress，未开始时为 0。 */
-  const progressPercent = computed(() => {
-    if (state.value.status === 'succeeded') return 100
-    return Math.min(100, Math.max(0, state.value.progress ?? 0))
-  })
-
-  /** 扫描阶段也展示后端计算的整体进度百分比。 */
-  const progressText = computed(() => `${progressPercent.value}%`)
-  /** 上次执行开始时间；没有历史状态时显示占位。 */
-  const lastRunText = computed(() => {
-    const value = state.value.startedAt
-    if (!value) return '—'
-    return new Date(value).toLocaleString('zh-CN', { hour12: false })
-  })
-
-  function startSyncStream() {
-    syncStream?.close()
-    // 状态由 SSE 推送，扫描/下载/完成都会即时更新，不再轮询
-    syncStream = new EventSource(eventStreamUrl('/api/events/sync'))
-    syncStream.addEventListener('snapshot', (event) => {
-      try {
-        state.value = JSON.parse((event as MessageEvent).data) as SyncState
-      } catch {
-        // 忽略单条异常
-      }
-    })
-  }
-
-  function stopSyncStream() {
-    syncStream?.close()
-    syncStream = undefined
   }
 
   onMounted(async () => {
@@ -622,28 +487,6 @@
         treeData.value = nodes
       })
       .catch(() => undefined)
-    if (props.active) startSyncStream()
-  })
-
-  watch(
-    () => props.active,
-    (active) => {
-      if (active) startSyncStream()
-      else stopSyncStream()
-    }
-  )
-
-  onDeactivated(() => {
-    // keep-alive 缓存后不再维持同步 SSE
-    stopSyncStream()
-  })
-
-  onActivated(() => {
-    if (props.active) startSyncStream()
-  })
-
-  onUnmounted(() => {
-    stopSyncStream()
   })
 </script>
 
@@ -806,75 +649,9 @@
 
         <ElFormItem>
           <ElButton type="primary" :loading="saving" @click="save"> 保存设置 </ElButton>
-          <ElButton v-if="state.running" type="danger" plain :loading="stopping" @click="stop">
-            停止同步
-          </ElButton>
-          <ElButton v-else :loading="starting" @click="run"> 立即同步 </ElButton>
+          <ElButton :loading="starting" @click="run"> 立即同步 </ElButton>
         </ElFormItem>
       </ElForm>
-    </GlassPanel>
-
-    <GlassPanel title="同步状态">
-      <template #header>
-        <ElButton size="small" :loading="loading" @click="loadState"> 刷新 </ElButton>
-      </template>
-
-      <ElSteps :active="stepActive" simple finish-status="success" class="sync__steps">
-        <ElStep title="扫描目录" />
-        <ElStep title="计算差异" />
-        <ElStep title="下载文件" />
-        <ElStep title="完成" />
-      </ElSteps>
-
-      <ElProgress
-        :percentage="progressPercent"
-        :status="
-          state.status === 'failed'
-            ? 'exception'
-            : state.status === 'succeeded'
-              ? 'success'
-              : undefined
-        "
-        :stroke-width="8"
-        :show-text="false"
-        class="sync__progress"
-      />
-
-      <ElDescriptions :column="2" size="small" border>
-        <ElDescriptionsItem label="状态">
-          <ElTag :type="statusType" effect="light" size="small">
-            {{ statusText }}
-          </ElTag>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="进度">
-          <span class="sync__progress-percent">{{ progressText }}</span>
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="上次执行">
-          {{ lastRunText }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="已更新">
-          {{ state.downloaded }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="已跳过">
-          {{ state.skipped }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="失败">
-          {{ state.failed }}
-        </ElDescriptionsItem>
-        <ElDescriptionsItem label="说明">
-          {{ state.message || '—' }}
-        </ElDescriptionsItem>
-      </ElDescriptions>
-
-      <!--
-        日志不再在这里看：同步的运行日志与应用生命周期日志统一进
-        「应用日志」菜单，一个地方就能看到同步、容器、后端的全部输出。
-        这里只保留状态与进度，并把入口指过去。
-      -->
-      <p class="sync__log-entry">
-        运行日志见
-        <ElLink type="primary" :underline="false" @click="goAppLog"> 应用日志 </ElLink>
-      </p>
     </GlassPanel>
   </div>
 </template>

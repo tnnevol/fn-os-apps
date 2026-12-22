@@ -38,6 +38,8 @@
     extract: '解压',
     download_extract: '下载并解压',
     selective_extract: '指定目录解压',
+    sync: '元数据同步',
+    strm_replace: 'STRM 替换',
     cleanup: '清理'
   }
 

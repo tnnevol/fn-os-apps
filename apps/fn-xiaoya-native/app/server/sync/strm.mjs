@@ -91,7 +91,7 @@ export function replaceLocalStrmFile(localPath, from, to) {
  * @param {AbortSignal|null} [signal]
  * @returns {{total:number,done:number,changed:number,failed:number}}
  */
-export function replaceLocalStrmFiles(mediaBase, from, to, onProgress, signal = null) {
+export async function replaceLocalStrmFiles(mediaBase, from, to, onProgress, signal = null) {
   const files = []
   const walk = (dir) => {
     if (signal?.aborted) return
@@ -120,6 +120,8 @@ export function replaceLocalStrmFiles(mediaBase, from, to, onProgress, signal = 
     else failed += 1
     if (result.ok && result.changed) changed += 1
     onProgress?.({ done: done + failed, total: files.length, changed, failed })
+    // 分批让出事件循环，页面才能收到进度/停止请求
+    if ((done + failed) % 20 === 0) await new Promise(resolve => setImmediate(resolve))
   }
   return { total: files.length, done, changed, failed }
 }

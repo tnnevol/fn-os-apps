@@ -293,7 +293,7 @@ test('strm 通用模块：元数据同步与批量替换共用替换/meta 逻辑
   mkdirSync(join(base, '电影'), { recursive: true })
   writeFileSync(file, 'http://a/d/a')
   const originalSize = statSync(file).size
-  const result = strm.replaceLocalStrmFiles(base, 'http://a', 'http://b')
+  const result = await strm.replaceLocalStrmFiles(base, 'http://a', 'http://b')
   assert.equal(result.changed, 1)
   assert.equal(readFileSync(file, 'utf8'), 'http://b/d/a')
   assert.equal(readFileSync(`${file}.${originalSize}.meta`, 'utf8'), '')

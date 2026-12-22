@@ -22,6 +22,7 @@
   import { MoreFilled } from '@element-plus/icons-vue'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import TasksPanel from '@/components/metadata/TasksPanel.vue'
+  import StrmReplaceCard from '@/components/metadata/StrmReplaceCard.vue'
   import SyncPage from '@/views/settings/sync.vue'
   import MediaBrowser from '@/components/media/MediaBrowser.vue'
   import { createTask, deleteArchive, fetchPackageMeta, type MetadataPackage } from '@/api/xiaoya'
@@ -43,8 +44,6 @@
   }
   /** 当前生效的元数据目录；为空时不展示文件管理面板 */
   const mediaRoot = computed(() => mediaPath.value)
-  /** 元数据页标签：包管理 / 同步 */
-  const activeTab = ref('packages')
   /**
    * 元数据目录是否已授权。
    *
@@ -208,175 +207,168 @@
 
 <template>
   <div class="packages">
-    <ElTabs v-model="activeTab" class="packages__tabs">
-      <ElTabPane label="元数据包" name="packages">
-        <!--
+    <!--
       未配置目录时给一条明确指引。
       目录选择已移到「设置 → 常规设置」，这里只做提示与跳转，
       否则用户在本页会找不到入口、只看到操作全被禁用。
     -->
-        <!-- 按钮跟在说明文字同一行，不占独立一块：这里只是给个快捷入口，
+    <!-- 按钮跟在说明文字同一行，不占独立一块：这里只是给个快捷入口，
          不需要视觉上再开一行抢注意力 -->
-        <ElAlert
-          v-if="!mediaReady"
-          type="warning"
-          show-icon
-          :closable="false"
-          title="还没有选择元数据目录"
-        >
-          <template #default>
-            <span class="packages__alert-text">
-              所有元数据包都要解压到这个目录。请先到「设置 → 常规设置」授权一个目录，再回来操作。
-              <ElButton link type="primary" class="packages__alert-link" @click="goToSettings">
-                去设置
-              </ElButton>
-            </span>
-          </template>
-        </ElAlert>
+    <ElAlert
+      v-if="!mediaReady"
+      type="warning"
+      show-icon
+      :closable="false"
+      title="还没有选择元数据目录"
+    >
+      <template #default>
+        <span class="packages__alert-text">
+          所有元数据包都要解压到这个目录。请先到「设置 → 常规设置」授权一个目录，再回来操作。
+          <ElButton link type="primary" class="packages__alert-link" @click="goToSettings">
+            去设置
+          </ElButton>
+        </span>
+      </template>
+    </ElAlert>
 
-        <!-- 目录内的文件操作：新建 / 重命名 / 删除 -->
-        <GlassPanel v-if="mediaRoot !== ''" title="目录管理">
-          <MediaBrowser :key="mediaRoot" :root="mediaRoot" />
-        </GlassPanel>
+    <!-- 目录内的文件操作：新建 / 重命名 / 删除 -->
+    <GlassPanel v-if="mediaRoot !== ''" title="目录管理">
+      <MediaBrowser :key="mediaRoot" :root="mediaRoot" />
+    </GlassPanel>
 
-        <GlassPanel title="元数据包" :flush="false">
-          <template #header>
-            <div class="packages__controls">
-              <ElButton size="small" :loading="manualLoading" @click="doRefresh()"> 刷新 </ElButton>
+    <GlassPanel title="元数据包" :flush="false">
+      <template #header>
+        <div class="packages__controls">
+          <ElButton size="small" :loading="manualLoading" @click="doRefresh()"> 刷新 </ElButton>
+        </div>
+      </template>
+
+      <ElTable :data="packages" size="small" row-key="name" max-height="520">
+        <ElTableColumn prop="label" label="名称" min-width="150">
+          <template #default="{ row }">
+            <div class="packages__name">
+              <span>{{ row.label }}</span>
+              <small>{{ row.name }}</small>
             </div>
           </template>
-
-          <ElTable :data="packages" size="small" row-key="name" max-height="520">
-            <ElTableColumn prop="label" label="名称" min-width="150">
-              <template #default="{ row }">
-                <div class="packages__name">
-                  <span>{{ row.label }}</span>
-                  <small>{{ row.name }}</small>
-                </div>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="本地大小" width="110">
-              <template #default="{ row }">
-                {{ row.size > 0 ? formatBytes(row.size) : '—' }}
-              </template>
-            </ElTableColumn>
-            <!-- 远端信息：连上小雅才有，用来判断「包多大、什么时候更新过」 -->
-            <ElTableColumn label="元数据大小" width="120">
-              <template #default="{ row }">
-                <span v-if="row.remote">{{ formatBytes(row.remote.size) }}</span>
-                <span v-else class="packages__muted">—</span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="修改时间" width="170">
-              <template #default="{ row }">
-                <span v-if="row.remote?.mtime">{{ formatTime(row.remote.mtime) }}</span>
-                <span v-else class="packages__muted">—</span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="状态" width="120">
-              <template #default="{ row }">
-                <ElTag :type="packageState(asPackage(row)).type" effect="light" size="small">
-                  {{ packageState(asPackage(row)).text }}
-                </ElTag>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn label="操作" min-width="300">
-              <template #default="{ row }">
-                <!--
+        </ElTableColumn>
+        <ElTableColumn label="本地大小" width="110">
+          <template #default="{ row }">
+            {{ row.size > 0 ? formatBytes(row.size) : '—' }}
+          </template>
+        </ElTableColumn>
+        <!-- 远端信息：连上小雅才有，用来判断「包多大、什么时候更新过」 -->
+        <ElTableColumn label="元数据大小" width="120">
+          <template #default="{ row }">
+            <span v-if="row.remote">{{ formatBytes(row.remote.size) }}</span>
+            <span v-else class="packages__muted">—</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="修改时间" width="170">
+          <template #default="{ row }">
+            <span v-if="row.remote?.mtime">{{ formatTime(row.remote.mtime) }}</span>
+            <span v-else class="packages__muted">—</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" width="120">
+          <template #default="{ row }">
+            <ElTag :type="packageState(asPackage(row)).type" effect="light" size="small">
+              {{ packageState(asPackage(row)).text }}
+            </ElTag>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="操作" min-width="300">
+          <template #default="{ row }">
+            <!--
               操作收敛成「主操作 + 删除 + 更多」：
               每个包都平铺四个按钮会让一行又长又难扫，主路径其实只有
               「下载并解压」。已下载过时文案改成「重新下载…」，
               让用户知道会覆盖现有压缩包。
             -->
-                <ElButton
-                  v-if="row.incomplete"
-                  size="small"
-                  type="primary"
-                  :disabled="isPackageBusy(asPackage(row))"
-                  :loading="submitting === `${row.name}:download_extract`"
-                  title="从断点继续下载并解压"
-                  @click="submit(asPackage(row), 'download_extract')"
-                >
-                  继续下载解压
-                </ElButton>
-                <ElButton
-                  v-else-if="row.downloaded && !row.extracted"
-                  size="small"
-                  type="primary"
-                  :disabled="isPackageBusy(asPackage(row))"
-                  :loading="submitting === `${row.name}:extract`"
-                  title="解压已下载的压缩包"
-                  @click="submit(asPackage(row), 'extract')"
-                >
-                  解压
-                </ElButton>
-                <ElButton
-                  v-else
-                  size="small"
-                  type="primary"
-                  :disabled="isPackageBusy(asPackage(row))"
-                  :loading="submitting === `${row.name}:download_extract`"
-                  :title="row.downloaded ? '重新下载并解压' : '下载并解压'"
-                  @click="submit(asPackage(row), 'download_extract', row.downloaded)"
-                >
-                  {{ row.downloaded ? '重新下载解压' : '下载解压' }}
-                </ElButton>
-                <ElButton
-                  size="small"
-                  type="danger"
-                  plain
-                  :disabled="isPackageBusy(asPackage(row)) || (!row.downloaded && !row.incomplete)"
-                  title="删除压缩包"
-                  @click="remove(asPackage(row))"
-                >
-                  删除
-                </ElButton>
-                <ElDropdown trigger="click" @command="(cmd: string) => onMore(row, cmd)">
-                  <ElButton size="small" text class="packages__more">
-                    <ElIcon><MoreFilled /></ElIcon>
-                  </ElButton>
-                  <template #dropdown>
-                    <ElDropdownMenu>
-                      <ElDropdownItem command="download" :disabled="isPackageBusy(asPackage(row))">
-                        {{ row.incomplete ? '继续下载' : row.downloaded ? '重新下载' : '下载' }}
-                      </ElDropdownItem>
-                      <ElDropdownItem
-                        v-if="row.incomplete"
-                        command="restart_download_extract"
-                        :disabled="isPackageBusy(asPackage(row))"
-                      >
-                        重新下载解压
-                      </ElDropdownItem>
-                      <ElDropdownItem
-                        command="extract"
-                        :disabled="
-                          isPackageBusy(asPackage(row)) || !row.downloaded || row.incomplete
-                        "
-                      >
-                        解压
-                      </ElDropdownItem>
-                    </ElDropdownMenu>
-                  </template>
-                </ElDropdown>
+            <ElButton
+              v-if="row.incomplete"
+              size="small"
+              type="primary"
+              :disabled="isPackageBusy(asPackage(row))"
+              :loading="submitting === `${row.name}:download_extract`"
+              title="从断点继续下载并解压"
+              @click="submit(asPackage(row), 'download_extract')"
+            >
+              继续下载解压
+            </ElButton>
+            <ElButton
+              v-else-if="row.downloaded && !row.extracted"
+              size="small"
+              type="primary"
+              :disabled="isPackageBusy(asPackage(row))"
+              :loading="submitting === `${row.name}:extract`"
+              title="解压已下载的压缩包"
+              @click="submit(asPackage(row), 'extract')"
+            >
+              解压
+            </ElButton>
+            <ElButton
+              v-else
+              size="small"
+              type="primary"
+              :disabled="isPackageBusy(asPackage(row))"
+              :loading="submitting === `${row.name}:download_extract`"
+              :title="row.downloaded ? '重新下载并解压' : '下载并解压'"
+              @click="submit(asPackage(row), 'download_extract', row.downloaded)"
+            >
+              {{ row.downloaded ? '重新下载解压' : '下载解压' }}
+            </ElButton>
+            <ElButton
+              size="small"
+              type="danger"
+              plain
+              :disabled="isPackageBusy(asPackage(row)) || (!row.downloaded && !row.incomplete)"
+              title="删除压缩包"
+              @click="remove(asPackage(row))"
+            >
+              删除
+            </ElButton>
+            <ElDropdown trigger="click" @command="(cmd: string) => onMore(row, cmd)">
+              <ElButton size="small" text class="packages__more">
+                <ElIcon><MoreFilled /></ElIcon>
+              </ElButton>
+              <template #dropdown>
+                <ElDropdownMenu>
+                  <ElDropdownItem command="download" :disabled="isPackageBusy(asPackage(row))">
+                    {{ row.incomplete ? '继续下载' : row.downloaded ? '重新下载' : '下载' }}
+                  </ElDropdownItem>
+                  <ElDropdownItem
+                    v-if="row.incomplete"
+                    command="restart_download_extract"
+                    :disabled="isPackageBusy(asPackage(row))"
+                  >
+                    重新下载解压
+                  </ElDropdownItem>
+                  <ElDropdownItem
+                    command="extract"
+                    :disabled="isPackageBusy(asPackage(row)) || !row.downloaded || row.incomplete"
+                  >
+                    解压
+                  </ElDropdownItem>
+                </ElDropdownMenu>
               </template>
-            </ElTableColumn>
-          </ElTable>
+            </ElDropdown>
+          </template>
+        </ElTableColumn>
+      </ElTable>
 
-          <p class="packages__hint packages__hint--note">
-            「删除」只删除下载的压缩包，已解压的媒体目录不受影响。
-          </p>
-        </GlassPanel>
+      <p class="packages__hint packages__hint--note">
+        「删除」只删除下载的压缩包，已解压的媒体目录不受影响。
+      </p>
+    </GlassPanel>
 
-        <!--
+    <!--
       任务区放在页面最底部：下载/解压的进度、阶段与日志都在这里，
       与上方的包状态是「操作 → 结果」的关系，分两页反而要来回看。
     -->
-        <TasksPanel v-if="activeTab === 'packages'" />
-      </ElTabPane>
-      <ElTabPane label="元数据同步" name="sync">
-        <SyncPage :active="activeTab === 'sync'" />
-      </ElTabPane>
-    </ElTabs>
+    <SyncPage />
+    <StrmReplaceCard />
+    <TasksPanel />
   </div>
 </template>
 
@@ -397,23 +389,6 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
-
-    /*
-     * 标签页把内容包了一层：flex gap 只作用于 .packages 的直接子元素，
-     * 标签页内的卡片之前因此变成上下紧贴。这里把间距下沉到 pane，
-     * 保持与其他页面一致的 20px。
-     */
-    &__tabs {
-      :deep(.el-tabs__content) {
-        padding-top: 4px;
-      }
-
-      :deep(.el-tab-pane) {
-        display: flex;
-        flex-direction: column;
-        gap: 20px;
-      }
-    }
 
     &__controls {
       display: flex;
