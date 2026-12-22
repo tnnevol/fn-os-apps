@@ -72,9 +72,11 @@ function migrateLegacyLog() {
   try {
     if (lstatSync(current).isSymbolicLink()) return
     if (!statSync(current).isFile()) return
-    const target = join(pkgVar, `server-${formatDate(statSync(current).mtime)}.log`)
-    let archive = target
-    if (existsSync(archive)) archive = join(pkgVar, `server-${formatDate(statSync(current).mtime)}-${Date.now()}.log`)
+    // 不要占用 file-stream-rotator 的 server-YYYY-MM-DD.log 命名，否则
+    // 当天分片会被当成已存在，活动日志落到 .0 空文件，旧日志在 UI 中不可见。
+    const day = formatDate(statSync(current).mtime)
+    let archive = join(pkgVar, `server-${day}-legacy.log`)
+    if (existsSync(archive)) archive = join(pkgVar, `server-${day}-legacy-${Date.now()}.log`)
     renameSync(current, archive)
   }
   catch {
@@ -127,7 +129,7 @@ export function pruneOldLogs(days = readLogRetention()) {
   const cutoff = Date.now() - days * 24 * 60 * 60 * 1000
   try {
     for (const name of readdirSync(pkgVar)) {
-      if (!/^server-\d{4}-\d{2}-\d{2}(?:[^/]*)\.log(?:\.\d+)?$/.test(name)) continue
+      if (!/^server-(?:\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}-legacy)(?:[^/]*)\.log(?:\.\d+)?$/.test(name)) continue
       const path = join(pkgVar, name)
       try {
         if (statSync(path).mtimeMs < cutoff) rmSync(path, { force: true })

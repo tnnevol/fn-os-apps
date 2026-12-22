@@ -12,8 +12,8 @@
  *    `>> "${TRIM_PKGVAR}/server.log"` 追加，格式是
  *    `YYYY-MM-DD HH:mm:ss - 消息`，比容器日志简单，不需要排序。
  */
-import { appendFileSync, chmodSync, closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, chmodSync, closeSync, existsSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { pkgVar } from '../paths.mjs'
 import { writeAppLogLine } from './rotation.mjs'
 
@@ -140,10 +140,47 @@ export function appLogPath() {
 }
 
 /**
+ * 读取一个日志文件末尾，按行边界截断。
+ *
+ * @param {string} path 日志文件
+ * @param {number} maxBytes 最大字节数
+ * @returns {{text: string, size: number}}
+ */
+function readFileTail(path, maxBytes = MAX_TAIL_BYTES) {
+  let size = 0
+  try {
+    size = statSync(path).size
+  }
+  catch {
+    return { text: '', size: 0 }
+  }
+  const start = Math.max(0, size - maxBytes)
+  const length = Math.max(0, size - start)
+  const buffer = Buffer.alloc(length)
+  let fd = null
+  try {
+    fd = openSync(path, 'r')
+    readSync(fd, buffer, 0, length, start)
+  }
+  catch {
+    return { text: '', size }
+  }
+  finally {
+    if (fd !== null) closeSync(fd)
+  }
+  let text = buffer.toString('utf8')
+  if (start > 0) {
+    const firstBreak = text.indexOf('\n')
+    text = firstBreak === -1 ? '' : text.slice(firstBreak + 1)
+  }
+  return { text, size }
+}
+
+/**
  * 读取应用日志尾部。
  *
- * 只读文件最后一段（默认 512 KB），避免日志涨到几十兆时把整个文件
- * 读进内存。按行边界截断，防止读到半行。
+ * 只读当前分片 + 最近一个归档分片的末尾，避免日志涨到几十兆时把
+ * 整个文件读进内存。按行边界截断，防止读到半行。
  *
  * @param {number} tail 期望的行数
  * @returns {{ logs: string, path: string, available: boolean, reason?: string, size: number }} 日志内容
@@ -162,46 +199,44 @@ export function readAppLog(tail = 500) {
     }
   }
 
-  let size = 0
+  const current = readFileTail(path)
+  if (current.size === 0) {
+    return { logs: '', path, available: true, size: 0 }
+  }
+
+  // 首次启用分片时旧 server.log 会归档为 *-legacy.log；把它接在后面，
+  // 保证升级后打开日志页仍能看到启动/历史内容。
+  let previous = { text: '', size: 0 }
   try {
-    size = statSync(path).size
+    let activeReal = ''
+    try {
+      activeReal = realpathSync(path)
+    }
+    catch {
+      activeReal = path
+    }
+    const archives = readdirSync(dirname(path))
+      .filter(name => /^server-\d{4}-\d{2}-\d{2}(?:-legacy)?(?:[^/]*)\.log(?:\.\d+)?$/.test(name))
+      .filter((name) => {
+        try {
+          return realpathSync(join(dirname(path), name)) !== activeReal
+        }
+        catch {
+          return true
+        }
+      })
+      .map(name => ({ name, path: join(dirname(path), name), mtime: statSync(join(dirname(path), name)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime)
+    if (archives.length > 0) previous = readFileTail(archives[0].path, MAX_TAIL_BYTES / 2)
   }
   catch {
-    size = 0
+    // 归档读取失败不影响当前分片
   }
 
-  const start = Math.max(0, size - MAX_TAIL_BYTES)
-  const length = Math.max(0, size - start)
-  const buffer = Buffer.alloc(length)
-  let fd = null
-  try {
-    fd = openSync(path, 'r')
-    readSync(fd, buffer, 0, length, start)
-  }
-  catch (error) {
-    return {
-      logs: '',
-      path,
-      available: false,
-      reason: `读取应用日志失败：${error instanceof Error ? error.message : String(error)}`,
-      size,
-    }
-  }
-  finally {
-    if (fd !== null) closeSync(fd)
-  }
-
-  let text = buffer.toString('utf8')
-  // 截断点可能落在行中间：丢掉第一行残片，除非确实是从文件头读的
-  if (start > 0) {
-    const firstBreak = text.indexOf('\n')
-    text = firstBreak === -1 ? '' : text.slice(firstBreak + 1)
-  }
-
-  const lines = text.split('\n')
-  // 末尾常有空行，先去掉再取尾部
+  const merged = previous.text === '' ? current.text : `${previous.text}\n${current.text}`
+  const lines = merged.split('\n')
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
   const picked = lines.slice(-count)
 
-  return { logs: picked.join('\n'), path, available: true, size }
+  return { logs: picked.join('\n'), path, available: true, size: current.size + previous.size }
 }
