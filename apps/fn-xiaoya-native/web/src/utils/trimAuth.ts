@@ -243,6 +243,18 @@ const AUTH_STATE_KEY = 'fn-xiaoya:auth-state'
  *
  * @returns 授权结果；独立浏览器路径下 paths 为空，需由监听器接收回调
  */
+/** 页面是否由 fnOS 应用网关托管（存在 /app/<应用>/ 的 base）。 */
+function isGatewayPage(): boolean {
+  if (typeof document === 'undefined') return false
+  const base = document.querySelector('base')?.href
+  if (base === undefined) return false
+  try {
+    return new URL(base).pathname.startsWith('/app/')
+  } catch {
+    return false
+  }
+}
+
 export async function pickSharedFolder(): Promise<PickResult> {
   const sdk = await getSdk()
   if (sdk === null) {
@@ -260,6 +272,12 @@ export async function pickSharedFolder(): Promise<PickResult> {
     }
   }
 
+  // 网关环境（iframe / NAS App / NAS Web 独立页）优先使用宿主 SDK 授权。
+  if (isGatewayPage()) {
+    return pickViaHost(sdk)
+  }
+
+  // 真正脱离网关的独立 Web：用 openURL 打开系统授权页的新标签页。
   if (await resolveStandalone(sdk)) {
     return openAuthWindow(sdk)
   }
@@ -323,16 +341,23 @@ async function openAuthWindow(sdk: TrimApp): Promise<PickResult> {
       // 隐私模式不可写时不阻断，只是少了一层校验
     }
 
-    await sdk.openAppAuth(
-      'pickSharedFile',
-      {
-        appName: APP_NAME,
-        sidebarGroup: ['myFiles', 'otherShare', 'external'] as SidebarGroup[],
-        redirectUri: REDIRECT_PATH,
-        state
-      },
-      { target: '_blank', features: 'width=880,height=680' }
-    )
+    const params = {
+      appName: APP_NAME,
+      sidebarGroup: ['myFiles', 'otherShare', 'external'] as SidebarGroup[],
+      redirectUri: REDIRECT_PATH,
+      state
+    }
+    // 独立 Web 没有宿主桥，先用 SDK 生成授权 URL，再用 openURL 打开新标签页。
+    if (typeof sdk.buildAppAuthUrl === 'function') {
+      const url = await sdk.buildAppAuthUrl('pickSharedFile', params)
+      await sdk.openURL(url, '_blank', 'width=880,height=680')
+    } else {
+      // 兼容旧版本 SDK：没有 buildAppAuthUrl 时退回 openAppAuth。
+      await sdk.openAppAuth('pickSharedFile', params, {
+        target: '_blank',
+        features: 'width=880,height=680'
+      })
+    }
 
     return {
       supported: true,
