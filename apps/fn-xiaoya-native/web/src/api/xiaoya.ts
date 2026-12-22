@@ -330,6 +330,24 @@ export function clearTasks(statuses: string[] = []) {
   })
 }
 
+export interface StrmProxyConfig {
+  host: string
+  port: number
+}
+
+export interface StrmProxyState {
+  config: StrmProxyConfig
+  runtime: StrmProxyConfig & { running: boolean; url: string }
+}
+
+export function fetchStrmProxy() {
+  return request.get<ApiEnvelope<StrmProxyState>>({ url: '/api/system/strm-proxy' })
+}
+
+export function saveStrmProxy(config: StrmProxyConfig) {
+  return request.put<ApiEnvelope<StrmProxyState>>({ url: '/api/system/strm-proxy', data: config })
+}
+
 export interface StrmReplaceConfig {
   strmFrom: string
   strmTo: string

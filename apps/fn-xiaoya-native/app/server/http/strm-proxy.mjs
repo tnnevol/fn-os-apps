@@ -8,6 +8,7 @@
  */
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
 import { appendAppLog } from '../logs/app-log.mjs'
+import { readStrmProxyConfig } from '../config/strm-proxy.mjs'
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -118,21 +119,65 @@ export function createStrmProxyServer(options = {}) {
   })
 }
 
+/** 当前代理实例，供配置变更时重启。 */
+let currentServer = null
+let currentConfig = null
+
+/** 当前代理状态，供设置页展示。 */
+export function strmProxyInfo() {
+  const config = currentConfig ?? readStrmProxyConfig()
+  const displayHost = config.host === '0.0.0.0' ? '127.0.0.1' : config.host
+  return {
+    ...config,
+    running: currentServer !== null,
+    url: `http://${displayHost}:${config.port}/d`,
+  }
+}
+
 /**
- * 启动固定端口的 STRM 代理。
+ * 启动或重启固定端口的 STRM 代理。
  *
- * @param {{port?: number, host?: string, upstream?: string, logger?: (message: string) => void}} [options]
- * @returns {import('node:http').Server}
+ * 配置变更时会先关闭旧监听再绑定新 host/port；返回实际监听信息。
+ *
+ * @param {{host?: string, port?: number, upstream?: string, logger?: (message: string) => void}} [options]
+ * @returns {Promise<ReturnType<typeof strmProxyInfo>>}
  */
-export function startStrmProxy(options = {}) {
-  const port = Number(options.port ?? process.env.XIAOYA_STRM_PROXY_PORT ?? 5679)
-  const host = options.host ?? '0.0.0.0'
+export async function startStrmProxy(options = {}) {
+  const config = {
+    host: options.host ?? readStrmProxyConfig().host,
+    port: Number(options.port ?? readStrmProxyConfig().port),
+  }
+  const logger = options.logger ?? log
+  if (currentServer !== null) {
+    const previous = currentServer
+    currentServer = null
+    await new Promise(resolve => previous.close(resolve))
+  }
   const server = createStrmProxyServer(options)
-  server.on('error', (error) => {
-    log(`STRM 代理启动失败：${error.message}`)
+  await new Promise((resolve, reject) => {
+    function onError(error) {
+      server.off('listening', onListening)
+      reject(error)
+    }
+    function onListening() {
+      server.off('error', onError)
+      resolve()
+    }
+    server.once('error', onError)
+    server.once('listening', onListening)
+    server.listen(config.port, config.host)
   })
-  server.listen(port, host, () => {
-    log(`STRM 代理已启动：http://${host}:${port}/d`)
-  })
-  return server
+  currentServer = server
+  currentConfig = config
+  logger(`STRM 代理已启动：http://${config.host}:${config.port}/d`)
+  return strmProxyInfo()
+}
+
+/** 关闭代理（进程退出时可选调用）。 */
+export async function stopStrmProxy() {
+  if (currentServer !== null) {
+    const server = currentServer
+    currentServer = null
+    await new Promise(resolve => server.close(resolve))
+  }
 }

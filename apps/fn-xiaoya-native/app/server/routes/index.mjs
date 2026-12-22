@@ -66,6 +66,8 @@ import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capa
 import { appendAppLog, readAppLog } from '../logs/app-log.mjs'
 import { readLogRetention, writeLogRetention } from '../logs/rotation.mjs'
 import { readStrmReplaceConfig, writeStrmReplaceConfig } from '../sync/strm-config.mjs'
+import { readStrmProxyConfig, writeStrmProxyConfig } from '../config/strm-proxy.mjs'
+import { startStrmProxy, strmProxyInfo } from '../http/strm-proxy.mjs'
 import { appLogSse, containerLogSse, syncSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { cancelSync, startSync, syncSnapshot } from '../sync/task.mjs'
@@ -841,6 +843,20 @@ export function registerRoutes(router) {
   router.post('/api/sync/cancel', async ({ user }) => {
     requireAdmin(user)
     return ok(cancelSync())
+  })
+
+  /** STRM 播放代理的监听配置。 */
+  router.get('/api/system/strm-proxy', async () => ok({ config: readStrmProxyConfig(), runtime: strmProxyInfo() }))
+  router.put('/api/system/strm-proxy', async ({ user, body }) => {
+    requireAdmin(user)
+    try {
+      const config = writeStrmProxyConfig(body ?? {})
+      const runtime = await startStrmProxy(config)
+      return ok({ config, runtime })
+    }
+    catch (error) {
+      throw badRequest('STRM 代理配置失败', error instanceof Error ? error.message : String(error))
+    }
   })
 
   /** STRM 批量替换的独立配置。 */

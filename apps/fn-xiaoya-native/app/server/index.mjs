@@ -14,7 +14,7 @@ import { loadTasks } from './tasks/engine.mjs'
 import { recoverInterruptedSync } from './sync/task.mjs'
 import { startExistingContainers, stopExistingContainers } from './docker/manager.mjs'
 import { ensureLogRotator } from './logs/rotation.mjs'
-import { startStrmProxy } from './http/strm-proxy.mjs'
+import { startStrmProxy, stopStrmProxy } from './http/strm-proxy.mjs'
 
 /** 启动服务。 */
 async function main() {
@@ -32,7 +32,12 @@ async function main() {
   recoverInterruptedSync()
 
   // STRM 播放代理固定独立端口，避免依赖网关登录态。
-  startStrmProxy()
+  try {
+    await startStrmProxy()
+  }
+  catch (error) {
+    console.error('[fn-xiaoya-native] STRM 播放代理启动失败：', error)
+  }
 
   const router = createRouter()
   registerRoutes(router)

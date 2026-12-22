@@ -20,8 +20,10 @@
     fetchConfig,
     fetchHealth,
     fetchLogRetention,
+    fetchStrmProxy,
     saveAlistImage,
     saveLogRetention,
+    saveStrmProxy,
     saveConfig,
     type ConfigState,
     type HealthInfo
@@ -48,16 +50,24 @@
   const health = ref<HealthInfo | null>(null)
   const config = ref<ConfigState>({ values: {}, secrets: {}, switches: {} })
   const paths = ref<PathsEnvelope['data'] | null>(null)
+  /** STRM 播放代理：默认只监听回环地址 */
+  const strmProxyHost = ref('127.0.0.1')
+  const strmProxyPort = ref(5679)
+  const strmProxyUrl = ref('')
+  const savingStrmProxy = ref(false)
 
   async function load() {
     // 四个接口互相独立；任一失败（例如 Docker 未就绪）不应让整页白屏
-    const [imageRes, configRes, healthRes, pathsRes, logRetentionRes] = await loadAll([
-      fetchAlistImage(),
-      fetchConfig(),
-      fetchHealth(),
-      request.get<PathsEnvelope>({ url: '/api/system/paths' }),
-      fetchLogRetention()
-    ])
+    const [imageRes, configRes, healthRes, pathsRes, logRetentionRes, strmProxyRes] = await loadAll(
+      [
+        fetchAlistImage(),
+        fetchConfig(),
+        fetchHealth(),
+        request.get<PathsEnvelope>({ url: '/api/system/paths' }),
+        fetchLogRetention(),
+        fetchStrmProxy()
+      ]
+    )
     if (imageRes.data) image.value = imageRes.data.data.image
     if (configRes.data) {
       config.value = configRes.data.data
@@ -67,6 +77,11 @@
     if (healthRes.data) health.value = healthRes.data.data
     if (pathsRes.data) paths.value = pathsRes.data.data
     if (logRetentionRes.data) logRetention.value = logRetentionRes.data.data.days
+    if (strmProxyRes.data) {
+      strmProxyHost.value = strmProxyRes.data.data.config.host
+      strmProxyPort.value = strmProxyRes.data.data.config.port
+      strmProxyUrl.value = strmProxyRes.data.data.runtime.url
+    }
   }
 
   /** 切换 Emby 端口开关：需要重建 compose，提示用户重启才生效。 */
@@ -97,6 +112,23 @@
       await load()
     } finally {
       savingProxy.value = false
+    }
+  }
+
+  /** 保存 STRM 播放代理监听地址；保存即重启代理，不重启整个应用。 */
+  async function saveStrmProxySettings() {
+    savingStrmProxy.value = true
+    try {
+      const res = await saveStrmProxy({
+        host: strmProxyHost.value.trim(),
+        port: Number(strmProxyPort.value)
+      })
+      strmProxyHost.value = res.data.config.host
+      strmProxyPort.value = res.data.config.port
+      strmProxyUrl.value = res.data.runtime.url
+      ElMessage.success('STRM 播放代理已保存并生效')
+    } finally {
+      savingStrmProxy.value = false
     }
   }
 
@@ -163,6 +195,24 @@
         </ElFormItem>
       </ElForm>
       <p class="general__hint"> 当前状态：{{ config.values.proxy ? '已配置' : '未配置' }} </p>
+    </GlassPanel>
+
+    <GlassPanel title="STRM 播放代理">
+      <ElForm label-width="120px" label-position="left">
+        <ElFormItem label="监听地址">
+          <ElInput v-model="strmProxyHost" placeholder="127.0.0.1" clearable />
+        </ElFormItem>
+        <ElFormItem label="监听端口">
+          <ElInputNumber v-model="strmProxyPort" :min="1024" :max="65535" :step="1" />
+          <ElButton type="primary" :loading="savingStrmProxy" @click="saveStrmProxySettings">
+            保存并重启代理
+          </ElButton>
+        </ElFormItem>
+      </ElForm>
+      <p class="general__hint">
+        默认只监听 127.0.0.1，不暴露到局域网。需要其它设备上的飞牛影视访问时，改为 0.0.0.0 或 NAS
+        局域网 IP；当前入口：{{ strmProxyUrl || '—' }}
+      </p>
     </GlassPanel>
 
     <GlassPanel title="应用日志">
