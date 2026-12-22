@@ -313,7 +313,9 @@ const AUTH_STATE_KEY = 'fn-xiaoya:auth-state'
  */
 /** 页面是否由 fnOS 应用网关托管（存在 /app/<应用>/ 的 base）。 */
 function isGatewayPage(): boolean {
-  if (typeof document === 'undefined') return false
+  if (typeof window === 'undefined') return false
+  // 网关 iframe 不一定有 <base>，路径 /app/<应用> 同样可信。
+  if (window.location.pathname.startsWith('/app/')) return true
   const base = document.querySelector('base')?.href
   if (base === undefined) return false
   try {
