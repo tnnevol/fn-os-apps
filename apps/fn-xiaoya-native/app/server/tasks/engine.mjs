@@ -812,6 +812,7 @@ async function runStrmReplaceTask(task) {
     throw new Error('请填写原内容和替换内容')
   }
   const base = join(root, 'xiaoya')
+  appendAppLog(`STRM 批量替换开始：${base}`, 'strm')
   const controller = new AbortController()
   taskAbortControllers.set(task.id, controller)
   patch(task, { status: 'running', stage: 'replacing', startedAt: Date.now(), message: '开始扫描本地 strm' })
@@ -827,9 +828,19 @@ async function runStrmReplaceTask(task) {
       progress: progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 100,
       message: `已处理 ${progress.done}/${progress.total}`,
     })
-  }, controller.signal)
+  }, controller.signal, (file) => {
+    if (!file.ok) {
+      log(task, `替换失败：${file.file}（${file.reason ?? '未知错误'}）`)
+      appendAppLog(`STRM 替换失败：${file.file}（${file.reason ?? '未知错误'}）`, 'strm')
+    }
+    else if (file.changed === true) {
+      log(task, `已替换：${file.file}`)
+      appendAppLog(`STRM 已替换：${file.file}`, 'strm')
+    }
+  })
   if (controller.signal.aborted) throw new CancelledError()
   log(task, `STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个`)
+  appendAppLog(`STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个`, 'strm')
   patch(task, {
     status: 'succeeded',
     stage: 'completed',

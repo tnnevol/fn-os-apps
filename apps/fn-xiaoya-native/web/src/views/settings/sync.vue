@@ -478,8 +478,6 @@
 
   onMounted(async () => {
     await load()
-    // 先测速并选中默认镜像，再加载目录树，保证树使用同一个镜像
-    await loadMirrors()
     // 目录授权状态由共享 store 提供，切换页面不会丢失
     void xiaoyaStore.refreshMedia()
     /*
@@ -517,6 +515,7 @@
               :loading="mirrorsLoading"
               class="sync__mirror-select"
               placeholder="请选择镜像"
+              @focus="loadMirrors"
               @change="onMirrorChange"
             >
               <ElOption

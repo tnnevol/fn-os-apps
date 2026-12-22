@@ -5,7 +5,7 @@
  * 避免多处各写一套「替换 + 生成 meta」逻辑。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 /** meta 文件路径：文件名中带用于标记的大小。 */
@@ -89,9 +89,10 @@ export function replaceLocalStrmFile(localPath, from, to) {
  * @param {string} to 新前缀
  * @param {(progress:{done:number,total:number,changed:number,failed:number})=>void} [onProgress]
  * @param {AbortSignal|null} [signal]
+ * @param {(result:{file:string,ok:boolean,changed?:boolean,originalSize?:number,reason?:string})=>void} [onFile]
  * @returns {{total:number,done:number,changed:number,failed:number}}
  */
-export async function replaceLocalStrmFiles(mediaBase, from, to, onProgress, signal = null) {
+export async function replaceLocalStrmFiles(mediaBase, from, to, onProgress, signal = null, onFile = null) {
   const files = []
   const walk = (dir) => {
     if (signal?.aborted) return
@@ -119,6 +120,7 @@ export async function replaceLocalStrmFiles(mediaBase, from, to, onProgress, sig
     if (result.ok) done += 1
     else failed += 1
     if (result.ok && result.changed) changed += 1
+    onFile?.({ file: relative(mediaBase, file), ...result })
     onProgress?.({ done: done + failed, total: files.length, changed, failed })
     // 分批让出事件循环，页面才能收到进度/停止请求
     if ((done + failed) % 20 === 0) await new Promise(resolve => setImmediate(resolve))

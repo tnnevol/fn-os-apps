@@ -316,7 +316,7 @@
             >
               取消
             </ElButton>
-            <ElButton size="small" @click.stop="openDetail(asTask(row))"> 日志 </ElButton>
+            <ElButton size="small" @click.stop="openDetail(asTask(row))"> 详情 </ElButton>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -324,7 +324,7 @@
 
     <ElDrawer
       v-model="drawer"
-      :title="detail ? `任务日志 — ${detail.label}` : '任务日志'"
+      :title="detail ? `任务详情 — ${detail.label}` : '任务详情'"
       size="560px"
       :append-to-body="true"
       @close="stopDetailStream"
