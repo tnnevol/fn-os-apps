@@ -225,7 +225,8 @@ export function readAppLog(tail = 500) {
           return true
         }
       })
-      .map(name => ({ name, path: join(dirname(path), name), mtime: statSync(join(dirname(path), name)).mtimeMs }))
+      .map(name => ({ name, path: join(dirname(path), name), mtime: statSync(join(dirname(path), name)).mtimeMs, size: statSync(join(dirname(path), name)).size }))
+      .filter(item => item.size > 0)
       .sort((a, b) => b.mtime - a.mtime)
     if (archives.length > 0) previous = readFileTail(archives[0].path, MAX_TAIL_BYTES / 2)
   }
