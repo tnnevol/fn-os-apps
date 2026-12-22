@@ -120,7 +120,8 @@
         type="primary"
         :loading="actionLoading === 'start'"
         :disabled="
-          actionLoading === null ? startDisabled || status?.running : actionLoading !== 'start'
+          actionsDisabled ||
+          (actionLoading === null ? startDisabled || status?.running : actionLoading !== 'start')
         "
         @click="emit('start')"
       >
@@ -136,7 +137,8 @@
             size="small"
             :loading="actionLoading === 'stop'"
             :disabled="
-              actionLoading === null ? stopDisabled || !status?.running : actionLoading !== 'stop'
+              actionsDisabled ||
+              (actionLoading === null ? stopDisabled || !status?.running : actionLoading !== 'stop')
             "
             @click="emit('stop')"
           >
@@ -166,7 +168,10 @@
         size="small"
         :loading="actionLoading === 'restart'"
         :disabled="
-          actionLoading === null ? restartDisabled || !status?.exists : actionLoading !== 'restart'
+          actionsDisabled ||
+          (actionLoading === null
+            ? restartDisabled || !status?.exists
+            : actionLoading !== 'restart')
         "
         @click="emit('restart')"
       >
