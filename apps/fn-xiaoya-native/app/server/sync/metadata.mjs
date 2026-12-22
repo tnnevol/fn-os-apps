@@ -340,7 +340,7 @@ export async function fetchScanEntries(mediaBase, paths, onProgress, mirror = ''
       entries.push(...result.files)
       // 每 10 个目录回报一次：面板进度与日志心跳都不至于长时间不动
       if (typeof onProgress === 'function' && pages % 10 === 0) {
-        onProgress({ pages, entries: entries.length })
+        onProgress({ pages, entries: entries.length, pending: queue.length })
       }
       if (current.depth >= MAX_DEPTH) continue
       for (const sub of result.dirs) {

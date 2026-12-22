@@ -578,13 +578,8 @@
     return Math.min(100, Math.max(0, state.value.progress ?? 0))
   })
 
-  /** 扫描阶段没有可计算的总数，用不确定进度条表示正在工作。 */
-  const isScanning = computed(
-    () => state.value.status === 'running' && state.value.stage === 'scanning'
-  )
-
-  /** 状态表只显示百分比；扫描阶段显示“扫描中”，不显示 0%。 */
-  const progressText = computed(() => (isScanning.value ? '扫描中' : `${progressPercent.value}%`))
+  /** 扫描阶段也展示后端计算的整体进度百分比。 */
+  const progressText = computed(() => `${progressPercent.value}%`)
 
   function startSyncStream() {
     syncStream?.close()
@@ -821,7 +816,6 @@
 
       <ElProgress
         :percentage="progressPercent"
-        :indeterminate="isScanning"
         :status="
           state.status === 'failed'
             ? 'exception'

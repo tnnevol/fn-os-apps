@@ -145,7 +145,7 @@ export function startSync() {
     failed: 0,
     message: '正在扫描线上目录',
     stage: 'scanning',
-    progress: 0,
+    progress: 1,
     logs: [],
   })
 
@@ -270,6 +270,7 @@ async function runSync(mediaBase, config, signal = null) {
     // 扫描可能持续很久：定期写一条应用日志，避免只有「开始同步」一条
     let scanPages = 0
     let scanEntries = 0
+    let maxScanProgress = 1
     let lastScanLog = 0
     const scanHeartbeat = setInterval(() => {
       if (Date.now() - lastScanLog < 15_000) return
@@ -282,11 +283,17 @@ async function runSync(mediaBase, config, signal = null) {
       scan = await fetchScanEntries(
         mediaBase,
         config.paths,
-        ({ pages, entries: count }) => {
+        ({ pages, entries: count, pending = 0 }) => {
           scanPages = pages
           scanEntries = count
+          // 已处理页 / 已发现页：目录持续被发现时比例仍保持单调、可感知
+          const ratio = pages + pending > 0 ? pages / (pages + pending) : 0
+          const estimate = Math.min(10, Math.max(1, Math.round(ratio * 10)))
+          maxScanProgress = Math.max(maxScanProgress, estimate)
+          const scanProgress = maxScanProgress
           writeState({
             stage: 'scanning',
+            progress: scanProgress,
             message: `正在扫描目录：${pages} 个目录，${count} 个文件`,
           })
           // 首次回报立即落一条日志，之后每 15 秒同步一次实际进度
@@ -369,7 +376,7 @@ async function runSync(mediaBase, config, signal = null) {
 
     // 先整体判断哪些需要下载：让用户尽早看到「实际工作量」
     const pending = entries.filter(entry => needsSync(mediaBase, entry, { nfo: config.nfo }))
-    writeState({ stage: 'diffing', total: pending.length, progress: 0, message: `需要更新 ${pending.length} 个文件` })
+    writeState({ stage: 'diffing', total: pending.length, progress: 10, message: `需要更新 ${pending.length} 个文件` })
     log(`需要更新 ${pending.length} 个文件，跳过 ${entries.length - pending.length} 个已同步文件`)
 
     let done = 0
@@ -413,7 +420,7 @@ async function runSync(mediaBase, config, signal = null) {
             done,
             downloaded,
             failed,
-            progress: pending.length > 0 ? Math.round((done / pending.length) * 100) : 0,
+            progress: pending.length > 0 ? 10 + Math.round((done / pending.length) * 90) : 100,
             message: `已处理 ${done}/${pending.length}`,
           })
         }
