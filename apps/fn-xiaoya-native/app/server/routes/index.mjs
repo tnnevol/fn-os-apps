@@ -62,6 +62,7 @@ import { listMirrors, pickFastestMirror, resetMirrorCache } from '../sync/mirror
 import { fetchTree } from '../sync/tree.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
 import { appendAppLog, readAppLog } from '../logs/app-log.mjs'
+import { readLogRetention, writeLogRetention } from '../logs/rotation.mjs'
 import { appLogSse, containerLogSse, syncSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { cancelSync, startSync, syncSnapshot } from '../sync/task.mjs'
@@ -207,6 +208,14 @@ export function registerRoutes(router) {
     requireAdmin(user)
     const tail = Number.parseInt(String(query.tail ?? '500'), 10)
     return ok(readAppLog(Number.isNaN(tail) ? 500 : tail))
+  })
+
+  /** 应用日志保留策略。 */
+  router.get('/api/system/log-retention', async () => ok({ days: readLogRetention() }))
+
+  router.put('/api/system/log-retention', async ({ user, body }) => {
+    requireAdmin(user)
+    return ok(writeLogRetention(body?.days))
   })
 
   router.get('/api/system/diag', async () => {

@@ -662,7 +662,6 @@ export function saveLogRetention(days: number) {
 }
 
 /** 应用运行路径（配置目录、媒体目录）。 */
-/** 应用运行路径（配置目录、媒体目录）。 */
 export function fetchPaths() {
   return request.get<ApiEnvelope<{ configDir: string; mediaRoot: string }>>({
     url: '/api/system/paths'
