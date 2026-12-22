@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -1015,6 +1016,30 @@ test('元数据包状态：已解压按包判断，不被共享目录影响', as
 
   rmSync(marker, { force: true })
   rmSync(archive, { force: true })
+})
+
+test('STRM 直链代理：丢弃播放器 query，保留 302 直链', async () => {
+  const { createStrmProxyServer } = await import('../app/server/http/strm-proxy.mjs')
+  let seen = ''
+  const upstream = createServer((req, res) => {
+    seen = req.url ?? ''
+    res.writeHead(302, { Location: 'https://cdn.example/video.mp4?token=abc' })
+    res.end()
+  })
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
+  const upstreamPort = upstream.address().port
+  const proxy = createStrmProxyServer({
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    logger: () => undefined,
+  })
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
+  const proxyPort = proxy.address().port
+  const response = await fetch(`http://127.0.0.1:${proxyPort}/d/movie.mp4?t=123&u=456`, { redirect: 'manual' })
+  assert.equal(response.status, 302)
+  assert.equal(response.headers.get('location'), 'https://cdn.example/video.mp4?token=abc')
+  assert.equal(seen, '/d/movie.mp4')
+  await new Promise(resolve => proxy.close(resolve))
+  await new Promise(resolve => upstream.close(resolve))
 })
 
 test('TV Token 模式：ensureTvTokenEndpoint 不覆盖扫码写入的地址', async () => {

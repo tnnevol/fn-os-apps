@@ -14,6 +14,7 @@ import { loadTasks } from './tasks/engine.mjs'
 import { recoverInterruptedSync } from './sync/task.mjs'
 import { startExistingContainers, stopExistingContainers } from './docker/manager.mjs'
 import { ensureLogRotator } from './logs/rotation.mjs'
+import { startStrmProxy } from './http/strm-proxy.mjs'
 
 /** 启动服务。 */
 async function main() {
@@ -29,6 +30,9 @@ async function main() {
   loadTasks()
   // 同步任务状态同样自愈：上次进程退出时可能留下 running
   recoverInterruptedSync()
+
+  // STRM 播放代理固定独立端口，避免依赖网关登录态。
+  startStrmProxy()
 
   const router = createRouter()
   registerRoutes(router)
