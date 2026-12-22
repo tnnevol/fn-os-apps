@@ -11,7 +11,9 @@
   import { useRouter } from 'vue-router'
   import { useXiaoyaStore } from '@/store/modules/xiaoya'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
+  import { ElMessage } from 'element-plus'
   import { loadAll } from '@/utils/loadAll'
+  import { openPathInFileManager } from '@/utils/trimAuth'
   import {
     fetchAlistImage,
     fetchCapacity,
@@ -31,7 +33,8 @@
     runningTask,
     packages,
     authConfigured,
-    authLoaded
+    authLoaded,
+    hostOpenSupported
   } = storeToRefs(xiaoyaStore)
 
   /*
@@ -100,6 +103,17 @@
     } finally {
       capacityLoading.value = false
     }
+  }
+
+  /** fnOS 的 /volN/... 展示为「存储空间 N/...」，打开时仍使用真实路径。 */
+  function semanticPath(path: string): string {
+    return path.replace(/^\/vol(\d+)\/(?:1000\/)?/, '存储空间 $1/')
+  }
+
+  /** 打开运行信息里的宿主机目录；独立 Web 下按钮不渲染。 */
+  async function openDirectory(path: string) {
+    const result = await openPathInFileManager(path)
+    if (!result.supported) ElMessage.warning(result.reason ?? `无法打开：${path}`)
   }
 
   /** 运行信息模块：版本/用户/目录 + Docker 各自独立接口。 */
@@ -282,10 +296,26 @@
           </ElTag>
         </ElDescriptionsItem>
         <ElDescriptionsItem label="配置目录">
-          {{ info?.paths.configDir ?? '—' }}
+          <ElLink
+            v-if="hostOpenSupported && info?.paths.configDir"
+            type="primary"
+            :underline="false"
+            @click="openDirectory(info.paths.configDir)"
+          >
+            {{ semanticPath(info.paths.configDir) }}
+          </ElLink>
+          <span v-else>{{ info?.paths.configDir ? semanticPath(info.paths.configDir) : '—' }}</span>
         </ElDescriptionsItem>
         <ElDescriptionsItem label="媒体目录">
-          {{ info?.paths.mediaRoot ?? '—' }}
+          <ElLink
+            v-if="hostOpenSupported && info?.paths.mediaRoot"
+            type="primary"
+            :underline="false"
+            @click="openDirectory(info.paths.mediaRoot)"
+          >
+            {{ semanticPath(info.paths.mediaRoot) }}
+          </ElLink>
+          <span v-else>{{ info?.paths.mediaRoot ? semanticPath(info.paths.mediaRoot) : '—' }}</span>
         </ElDescriptionsItem>
       </ElDescriptions>
     </GlassPanel>
