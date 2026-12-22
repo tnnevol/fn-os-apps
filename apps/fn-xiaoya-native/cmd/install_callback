@@ -55,9 +55,17 @@ if [ ! -f "${COMPOSE_DIR}/image.txt" ]; then
 fi
 
 # 某些更新流程可能走 install_callback 而不是 upgrade_callback；
-# 若升级前记录了 running 容器，在这里补一次恢复。
+# 优先按后端维护的 desired 服务清单用 compose 重建。
+DESIRED_FILE="${TRIM_PKGVAR}/state/container-desired.txt"
 STATE_FILE="${TRIM_PKGVAR}/upgrade-containers.txt"
-if [ -f "${STATE_FILE}" ] && command -v docker >/dev/null 2>&1; then
+if [ -f "${DESIRED_FILE}" ] && command -v docker >/dev/null 2>&1; then
+    while IFS= read -r service; do
+        [ -n "${service}" ] || continue
+        log "恢复升级前运行的服务：${service}"
+        docker compose --project-directory "${COMPOSE_DIR}" -p "fn-xiaoya-native" up -d "${service}" 2>&1 | sed 's/^/[docker] /' || true
+    done <"${DESIRED_FILE}"
+    rm -f "${DESIRED_FILE}" "${STATE_FILE}"
+elif [ -f "${STATE_FILE}" ] && command -v docker >/dev/null 2>&1; then
     while IFS= read -r name; do
         [ -n "${name}" ] || continue
         log "恢复升级前运行的容器：${name}"

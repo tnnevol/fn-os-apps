@@ -27,19 +27,26 @@ mkdir -p \
     "${STATE_DIR}" \
     "${COMPOSE_DIR}"
 
-# 升级前 running 的容器：卸载回调已保留容器，这里按清单恢复运行。
-# 升级前本来停止的容器不会被启动，保持用户原状态。
+# 升级前 running 的容器：优先使用后端维护的 desired 服务清单，
+# 这样即使卸载流程删除了容器，也能通过 compose 重新创建。
+DESIRED_FILE="${TRIM_PKGVAR}/state/container-desired.txt"
 STATE_FILE="${TRIM_PKGVAR}/upgrade-containers.txt"
-if [ -f "${STATE_FILE}" ]; then
-    if command -v docker >/dev/null 2>&1; then
-        while IFS= read -r name; do
-            [ -n "${name}" ] || continue
-            log "恢复升级前运行的容器：${name}"
-            docker start "${name}" 2>&1 | sed 's/^/[docker] /' || true
-        done <"${STATE_FILE}"
-    fi
-    rm -f "${STATE_FILE}"
+if [ -f "${DESIRED_FILE}" ] && command -v docker >/dev/null 2>&1; then
+    while IFS= read -r service; do
+        [ -n "${service}" ] || continue
+        log "恢复升级前运行的服务：${service}"
+        docker compose --project-directory "${COMPOSE_DIR}" -p "fn-xiaoya-native" up -d "${service}" 2>&1 | sed 's/^/[docker] /' || true
+    done <"${DESIRED_FILE}"
+    rm -f "${DESIRED_FILE}" "${STATE_FILE}"
     log "容器状态已恢复"
+elif [ -f "${STATE_FILE}" ] && command -v docker >/dev/null 2>&1; then
+    while IFS= read -r name; do
+        [ -n "${name}" ] || continue
+        log "恢复升级前运行的容器：${name}"
+        docker start "${name}" 2>&1 | sed 's/^/[docker] /' || true
+    done <"${STATE_FILE}"
+    rm -f "${STATE_FILE}"
+    log "容器状态已恢复（旧版记录）"
 else
     log "无升级前容器状态记录，保持当前状态"
 fi

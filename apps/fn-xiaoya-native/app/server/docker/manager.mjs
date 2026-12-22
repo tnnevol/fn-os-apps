@@ -9,7 +9,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
-import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot } from '../paths.mjs'
+import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot, stateDir } from '../paths.mjs'
 import { hostProbeUrl, probeTvToken } from '../auth/health-check.mjs'
 import { readConfig, readSecret } from '../config/store.mjs'
 import { sortLogLines } from '../logs/app-log.mjs'
@@ -17,6 +17,36 @@ import { ensureDockerAddress } from '../config/sign.mjs'
 import { checkPorts, localAddress } from '../system/net.mjs'
 import { AppError, badRequest, conflict, serverError } from '../http/respond.mjs'
 import { readOpenTokenMode, TV_TOKEN_ENDPOINT } from '../auth/tv-token.mjs'
+
+/** 记录用户期望运行的 compose 服务，用于应用升级后恢复容器状态。 */
+const DESIRED_CONTAINERS_FILE = 'container-desired.txt'
+
+function readDesiredContainers() {
+  try {
+    return readFileSync(join(stateDir, DESIRED_CONTAINERS_FILE), 'utf8')
+      .split('\n').map(item => item.trim()).filter(Boolean)
+  }
+  catch {
+    return []
+  }
+}
+
+function writeDesiredContainers(services) {
+  try {
+    ensureDirs()
+    const unique = [...new Set(services.filter(Boolean))]
+    if (unique.length === 0) rmSync(join(stateDir, DESIRED_CONTAINERS_FILE), { force: true })
+    else writeFileSync(join(stateDir, DESIRED_CONTAINERS_FILE), `${unique.join('\n')}\n`, { mode: 0o644 })
+  }
+  catch {
+    // 状态记录失败不应阻断容器操作
+  }
+}
+
+function setDesiredContainer(service, enabled) {
+  const current = readDesiredContainers()
+  writeDesiredContainers(enabled ? [...current, service] : current.filter(item => item !== service))
+}
 
 /** TV Token 连接器：镜像、容器名与容器内访问地址。 */
 const TV_TOKEN_IMAGE = 'ddsderek/xiaoya-glue:aliyuntvtoken_connector'
@@ -212,19 +242,23 @@ export async function tvConnectorAction(action) {
         '请检查 Docker 与镜像拉取情况后重试',
       )
     }
+    setDesiredContainer(TV_TOKEN_SERVICE, true)
     return { action, message: 'TV 连接器已启动' }
   }
   if (action === 'stop') {
     await runCompose('rm', ['-s', '-f', TV_TOKEN_SERVICE], { timeoutMs: 120_000 })
+    setDesiredContainer(TV_TOKEN_SERVICE, false)
     return { action, message: 'TV 连接器已停止' }
   }
   if (action === 'update') {
     await migrateLegacyTvProject()
     await runCompose('pull', [TV_TOKEN_SERVICE], { timeoutMs: 600_000 })
     await runCompose('up', ['-d', '--force-recreate', TV_TOKEN_SERVICE], { timeoutMs: 600_000 })
+    setDesiredContainer(TV_TOKEN_SERVICE, true)
     return { action, message: 'TV 连接器已更新' }
   }
   await runCompose('restart', [TV_TOKEN_SERVICE], { timeoutMs: 180_000 })
+  setDesiredContainer(TV_TOKEN_SERVICE, true)
   return { action, message: 'TV 连接器已重启' }
 }
 
@@ -918,6 +952,7 @@ export async function alistAction(action) {
        * 长超时，并在失败提示里说明可重试。
        */
       await runCompose('up', ['-d', 'alist'], { timeoutMs: 600_000 })
+      setDesiredContainer('alist', true)
       /*
        * 先起容器、再决定换取地址：连接器可能还没就绪，需要等它起来后
        * 用真实 Token 试一次。默认写内网地址；连接器不可用时回退公共
@@ -933,6 +968,7 @@ export async function alistAction(action) {
     }
     case 'stop':
       await runCompose('stop', ['alist'])
+      setDesiredContainer('alist', false)
       return { action, message: '小雅已停止' }
     case 'restart': {
       await migrateLegacyTvProject()
@@ -944,6 +980,7 @@ export async function alistAction(action) {
        * 用户改完镜像或 Emby 端口后点重启仍然不生效（真机复现）。
        */
       await runCompose('up', ['-d', '--force-recreate', 'alist'], { timeoutMs: 600_000 })
+      setDesiredContainer('alist', true)
       return { action, message: current.exists ? '小雅已重启' : '小雅已创建并启动' }
     }
     case 'update': {
@@ -952,6 +989,7 @@ export async function alistAction(action) {
       // 只更新小雅本体；TV 连接器是独立镜像，不能在更新小雅时被重建
       await runCompose('pull', ['alist'], { timeoutMs: 600_000 })
       await runCompose('up', ['-d', '--force-recreate', 'alist'], { timeoutMs: 600_000 })
+      setDesiredContainer('alist', true)
       const endpoint = await decideTvTokenAfterStart()
       return { action, message: `镜像已更新并重建容器；${endpoint.message}` }
     }
@@ -1144,14 +1182,17 @@ export async function composeAction(action) {
   if (action === 'start') {
     await migrateLegacyTvProject()
     await runCompose('up', ['-d'], { timeoutMs: 600_000 })
+    writeDesiredContainers(['alist', TV_TOKEN_SERVICE])
     return { action, message: '所有容器已启动' }
   }
   if (action === 'stop') {
     await runCompose('stop', [], { timeoutMs: 180_000 })
+    writeDesiredContainers([])
     return { action, message: '所有容器已停止' }
   }
   // down 不传 -v：只删容器与网络，用户数据卷/目录保留
   await runCompose('down', ['--remove-orphans'], { timeoutMs: 180_000 })
+  writeDesiredContainers([])
   return { action, message: '所有容器已清除，数据目录保留' }
 }
 

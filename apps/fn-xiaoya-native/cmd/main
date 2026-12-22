@@ -34,7 +34,7 @@ stop_containers() {
     # 升级时框架会先调用 main stop：在停容器前记录 running 清单，
     # 供 upgrade_callback 恢复；普通停止不写该文件。
     if [ "${TRIM_APP_STATUS:-}" = "UPGRADE" ]; then
-        running=$(docker ps --filter label=com.docker.compose.project=fn-xiaoya-native --format '{{.Names}}' 2>/dev/null || true)
+        running=$(docker ps --filter label=com.docker.compose.project=fn-xiaoya-native --format '{{.Label "com.docker.compose.service"}}' 2>/dev/null || true)
         if [ -n "${running}" ]; then
             printf '%s\n' "${running}" >"${TRIM_PKGVAR}/upgrade-containers.txt"
         fi

@@ -22,7 +22,7 @@ fi
 mkdir -p "${TRIM_PKGVAR}"
 docker ps \
     --filter label=com.docker.compose.project=fn-xiaoya-native \
-    --format '{{.Names}}' >"${STATE_FILE}.tmp" 2>/dev/null || true
+    --format '{{.Label "com.docker.compose.service"}}' >"${STATE_FILE}.tmp" 2>/dev/null || true
 mv -f "${STATE_FILE}.tmp" "${STATE_FILE}" 2>/dev/null || true
 echo "[uninstall_init] 升级场景，记录运行中容器：$(tr '\n' ' ' <"${STATE_FILE}" 2>/dev/null || true)"
 exit 0

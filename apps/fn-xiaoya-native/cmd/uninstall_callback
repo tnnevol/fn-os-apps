@@ -48,6 +48,11 @@ else
     fi
 fi
 
+# 正常卸载后清除 desired 记录，避免未来重装误启动旧容器
+if ! is_upgrade; then
+    rm -f "${STATE_DIR}/container-desired.txt"
+fi
+
 # 数据清理：升级流程永远保留；正常卸载才按用户选择执行
 if is_upgrade; then
     log "升级流程：保留应用数据"
