@@ -236,6 +236,18 @@
     }
   }
 
+  /** Compose 状态：0 个容器显示未创建，不能把 0/0 说成运行中。 */
+  const composeStatusText = computed(() => {
+    const total = compose.value?.total ?? 0
+    if (total === 0) return '未创建'
+    return `${compose.value?.running ?? 0} / ${total} 运行中`
+  })
+  const composeTagType = computed(() => {
+    const total = compose.value?.total ?? 0
+    if (total === 0) return 'info'
+    return compose.value?.running === total ? 'success' : 'warning'
+  })
+
   onMounted(async () => {
     await load()
     // 地址用于拼面板链接；失败不影响其它功能，因此不阻断
@@ -263,11 +275,8 @@
       <div class="alist__compose">
         <div class="alist__compose-head">
           <span class="alist__compose-project">{{ compose?.project || '—' }}</span>
-          <ElTag
-            :type="compose && compose.running === compose.total ? 'success' : 'info'"
-            size="small"
-          >
-            {{ compose?.running ?? 0 }} / {{ compose?.total ?? 0 }} 运行中
+          <ElTag :type="composeTagType" size="small">
+            {{ composeStatusText }}
           </ElTag>
         </div>
         <div class="alist__compose-list">
