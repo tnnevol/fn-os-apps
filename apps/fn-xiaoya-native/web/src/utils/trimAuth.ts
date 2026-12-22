@@ -25,8 +25,13 @@ const SDK_VERSION = '0.6.0'
 function sdkLog(message: string): void {
   const text = `[sdk ${SDK_VERSION}] ${message}`
   try {
-    // 用 document.baseURI 兼容网关 /app/<app>/ 前缀与独立 Web 的根路径。
-    const url = new URL('api/system/client-log', document.baseURI).toString()
+    /*
+     * 必须用 <base> 而不是 document.baseURI：SPA 路由当前页是
+     * /app/<app>/metadata/packages，baseURI 会把 api 拼到 /metadata/api/...
+     * 变成 405/404，SDK 日志根本到不了应用日志。
+     */
+    const base = document.querySelector('base')?.href ?? `${window.location.origin}/`
+    const url = new URL('api/system/client-log', base.endsWith('/') ? base : `${base}/`).toString()
     void fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
