@@ -362,6 +362,7 @@
       :update-hint="updateHint"
       :update-loading="checkingImage"
       :action-loading="actingAction || null"
+      :actions-disabled="tvActing || cleanerActing || composeActionLoading !== ''"
       @refresh="load"
       @start="act('start')"
       @stop="act('stop')"
@@ -385,6 +386,7 @@
       :update-hint="tvUpdateHint"
       :update-loading="checkingTvImage"
       :action-loading="tvActingAction || null"
+      :actions-disabled="acting || cleanerActing || composeActionLoading !== ''"
       @refresh="loadTv"
       @start="actTv('start')"
       @stop="actTv('stop')"
@@ -401,6 +403,7 @@
       show-stop
       show-restart
       :action-loading="cleanerActionLoading || null"
+      :actions-disabled="acting || tvActing || composeActionLoading !== ''"
       @refresh="loadCleaner"
       @start="actCleaner('start')"
       @stop="actCleaner('stop')"

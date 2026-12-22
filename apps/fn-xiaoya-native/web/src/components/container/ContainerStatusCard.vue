@@ -34,6 +34,8 @@
       showUpdate?: boolean
       /** 当前卡片正在执行的按钮；loading 只落在该按钮上 */
       actionLoading?: 'start' | 'stop' | 'restart' | 'update' | null
+      /** 其它卡片有操作进行时，整卡按钮禁用 */
+      actionsDisabled?: boolean
       openEntries?: OpenEntry[]
       openHint?: string
       updateAvailable?: boolean
@@ -53,6 +55,7 @@
       showRestart: true,
       showUpdate: false,
       actionLoading: null,
+      actionsDisabled: false,
       openEntries: () => [],
       openHint: '',
       updateAvailable: false,
@@ -174,7 +177,10 @@
           <ElButton
             size="small"
             :loading="actionLoading === 'update' || updateLoading"
-            :disabled="actionLoading === null ? !updateAvailable : actionLoading !== 'update'"
+            :disabled="
+              actionsDisabled ||
+              (actionLoading === null ? !updateAvailable : actionLoading !== 'update')
+            "
             @click="emit('update')"
           >
             更新
