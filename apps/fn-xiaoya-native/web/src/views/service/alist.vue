@@ -23,10 +23,13 @@
     checkTvConnectorImageUpdate,
     cleanerAction,
     fetchCleanerStatus,
+    fetchStrmProxy,
+    strmProxyAction,
     tvConnectorAction,
     type AddressInfo,
     type AlistImageCheck,
-    type CleanerStatus
+    type CleanerStatus,
+    type StrmProxyState
   } from '@/api/xiaoya'
 
   defineOptions({ name: 'ServiceAlist' })
@@ -42,6 +45,8 @@
   const cleaner = ref<CleanerStatus | null>(null)
   const cleanerActing = ref(false)
   const cleanerActionLoading = ref<'start' | 'stop' | 'restart' | 'update' | ''>('')
+  const strmProxy = ref<StrmProxyState | null>(null)
+  const strmProxyLoading = ref<'start' | 'stop' | 'restart' | ''>('')
   const tvImageCheck = ref<AlistImageCheck | null>(null)
   const checkingTvImage = ref(false)
   const composeActionLoading = ref<'start' | 'stop' | 'clear' | ''>('')
@@ -245,6 +250,42 @@
     }
   }
 
+  /** 读取 STRM 播放代理状态。 */
+  async function loadStrmProxy() {
+    try {
+      const res = await fetchStrmProxy()
+      strmProxy.value = res.data
+    } catch {
+      strmProxy.value = null
+    }
+  }
+
+  /** 启停 STRM 播放代理。 */
+  async function actStrmProxy(action: 'start' | 'stop' | 'restart') {
+    strmProxyLoading.value = action
+    try {
+      const res = await strmProxyAction(action)
+      ElMessage.success(action === 'stop' ? 'STRM 播放代理已停止' : 'STRM 播放代理已启动')
+      strmProxy.value = strmProxy.value === null ? null : { ...strmProxy.value, runtime: res.data }
+      await loadStrmProxy()
+    } finally {
+      strmProxyLoading.value = ''
+    }
+  }
+
+  /** STRM 播放代理映射到通用容器卡片。 */
+  const strmProxyCardStatus = computed(() => {
+    const runtime = strmProxy.value?.runtime
+    if (!runtime) return null
+    return {
+      exists: runtime.running,
+      running: runtime.running,
+      statusText: runtime.running ? '监听中' : '已停止',
+      image: `${runtime.host}:${runtime.port}`,
+      ports: []
+    }
+  })
+
   /** Compose 状态：0 个容器显示未创建，不能把 0/0 说成运行中。 */
   const composeStatusText = computed(() => {
     const total = compose.value?.total ?? 0
@@ -268,6 +309,7 @@
     }
     void loadTv()
     void loadCleaner()
+    void loadStrmProxy()
     void loadCompose()
     void checkImage()
     void checkTvImage()
@@ -362,7 +404,9 @@
       :update-hint="updateHint"
       :update-loading="checkingImage"
       :action-loading="actingAction || null"
-      :actions-disabled="tvActing || cleanerActing || composeActionLoading !== ''"
+      :actions-disabled="
+        tvActing || cleanerActing || composeActionLoading !== '' || strmProxyLoading !== ''
+      "
       @refresh="load"
       @start="act('start')"
       @stop="act('stop')"
@@ -386,7 +430,9 @@
       :update-hint="tvUpdateHint"
       :update-loading="checkingTvImage"
       :action-loading="tvActingAction || null"
-      :actions-disabled="acting || cleanerActing || composeActionLoading !== ''"
+      :actions-disabled="
+        acting || cleanerActing || composeActionLoading !== '' || strmProxyLoading !== ''
+      "
       @refresh="loadTv"
       @start="actTv('start')"
       @stop="actTv('stop')"
@@ -403,11 +449,29 @@
       show-stop
       show-restart
       :action-loading="cleanerActionLoading || null"
-      :actions-disabled="acting || tvActing || composeActionLoading !== ''"
+      :actions-disabled="
+        acting || tvActing || composeActionLoading !== '' || strmProxyLoading !== ''
+      "
       @refresh="loadCleaner"
       @start="actCleaner('start')"
       @stop="actCleaner('stop')"
       @restart="actCleaner('restart')"
+    />
+
+    <ContainerStatusCard
+      title="STRM 播放代理"
+      :status="strmProxyCardStatus"
+      :image="strmProxyCardStatus?.image"
+      show-refresh
+      show-start
+      show-stop
+      show-restart
+      :action-loading="strmProxyLoading || null"
+      :actions-disabled="acting || tvActing || cleanerActing || composeActionLoading !== ''"
+      @refresh="loadStrmProxy"
+      @start="actStrmProxy('start')"
+      @stop="actStrmProxy('stop')"
+      @restart="actStrmProxy('restart')"
     />
   </div>
 </template>

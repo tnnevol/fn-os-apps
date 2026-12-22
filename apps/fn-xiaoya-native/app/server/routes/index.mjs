@@ -67,7 +67,7 @@ import { appendAppLog, readAppLog } from '../logs/app-log.mjs'
 import { readLogRetention, writeLogRetention } from '../logs/rotation.mjs'
 import { readStrmReplaceConfig, writeStrmReplaceConfig } from '../sync/strm-config.mjs'
 import { readStrmProxyConfig, writeStrmProxyConfig } from '../config/strm-proxy.mjs'
-import { startStrmProxy, strmProxyInfo } from '../http/strm-proxy.mjs'
+import { startStrmProxy, stopStrmProxy, strmProxyInfo } from '../http/strm-proxy.mjs'
 import { appLogSse, containerLogSse, syncSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { cancelSync, startSync, syncSnapshot } from '../sync/task.mjs'
@@ -857,6 +857,16 @@ export function registerRoutes(router) {
     catch (error) {
       throw badRequest('STRM 代理配置失败', error instanceof Error ? error.message : String(error))
     }
+  })
+
+  /** STRM 播放代理启停控制。 */
+  router.post('/api/system/strm-proxy/action', async ({ user, body }) => {
+    requireAdmin(user)
+    const action = body?.action
+    if (!['start', 'stop', 'restart'].includes(action)) throw badRequest('不支持的 STRM 代理操作', '仅支持启动、停止、重启')
+    if (action === 'stop') await stopStrmProxy()
+    else await startStrmProxy(readStrmProxyConfig())
+    return ok(strmProxyInfo())
   })
 
   /** STRM 批量替换的独立配置。 */

@@ -344,6 +344,13 @@ export function fetchStrmProxy() {
   return request.get<ApiEnvelope<StrmProxyState>>({ url: '/api/system/strm-proxy' })
 }
 
+export function strmProxyAction(action: 'start' | 'stop' | 'restart') {
+  return request.post<ApiEnvelope<StrmProxyState['runtime']>>({
+    url: '/api/system/strm-proxy/action',
+    data: { action }
+  })
+}
+
 export function saveStrmProxy(config: StrmProxyConfig) {
   return request.put<ApiEnvelope<StrmProxyState>>({ url: '/api/system/strm-proxy', data: config })
 }

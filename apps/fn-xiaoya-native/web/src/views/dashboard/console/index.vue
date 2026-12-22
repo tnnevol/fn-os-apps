@@ -17,9 +17,13 @@
   import {
     fetchAlistImage,
     fetchCapacity,
+    fetchCleanerStatus,
     fetchDockerStatus,
+    fetchStrmProxy,
     fetchSystemInfo,
     type CapacityInfo,
+    type CleanerStatus,
+    type StrmProxyState,
     type SystemInfo
   } from '@/api/xiaoya'
 
@@ -48,6 +52,8 @@
 
   const info = ref<SystemInfo | null>(null)
   const docker = ref<{ available: boolean; version?: string; reason?: string } | null>(null)
+  const cleaner = ref<CleanerStatus | null>(null)
+  const strmProxy = ref<StrmProxyState | null>(null)
 
   function go(path: string) {
     void router.push(path)
@@ -90,6 +96,26 @@
   /** TV 连接器模块 */
   async function loadTv() {
     await xiaoyaStore.refreshTv()
+  }
+
+  /** 115 清理服务状态。 */
+  async function loadCleaner() {
+    try {
+      const res = await fetchCleanerStatus()
+      cleaner.value = res.data
+    } catch {
+      cleaner.value = null
+    }
+  }
+
+  /** STRM 播放代理状态。 */
+  async function loadStrmProxy() {
+    try {
+      const res = await fetchStrmProxy()
+      strmProxy.value = res.data
+    } catch {
+      strmProxy.value = null
+    }
   }
 
   /** 存储状态模块。 */
@@ -149,6 +175,8 @@
     void loadAuth()
     void loadTasks()
     void loadTv()
+    void loadCleaner()
+    void loadStrmProxy()
     void loadCapacity()
     void loadInfo()
     void loadPackages()
@@ -222,6 +250,42 @@
           <ElButton size="small" @click="go('/service/alist')">
             {{ tvStatus?.running ? '查看服务' : '去启动' }}
           </ElButton>
+        </GlassPanel>
+      </ElCol>
+
+      <ElCol :xs="24" :sm="12" :lg="6">
+        <GlassPanel title="115 清理服务">
+          <div class="metric">
+            <span class="metric__value">{{ cleaner?.running ? '运行中' : '未启动' }}</span>
+            <ElTag :type="cleaner?.running ? 'success' : 'info'" effect="light" size="small">
+              {{ cleaner?.statusText || '未创建' }}
+            </ElTag>
+          </div>
+          <p class="metric__hint"> 回收站清理伴随服务 </p>
+          <ElButton size="small" @click="go('/service/alist')">
+            {{ cleaner?.running ? '查看服务' : '去启动' }}
+          </ElButton>
+        </GlassPanel>
+      </ElCol>
+
+      <ElCol :xs="24" :sm="12" :lg="6">
+        <GlassPanel title="STRM 播放代理">
+          <div class="metric">
+            <span class="metric__value">{{
+              strmProxy?.runtime.running ? '运行中' : '未启动'
+            }}</span>
+            <ElTag
+              :type="strmProxy?.runtime.running ? 'success' : 'info'"
+              effect="light"
+              size="small"
+            >
+              {{ strmProxy?.runtime.running ? '可访问' : '已停止' }}
+            </ElTag>
+          </div>
+          <p class="metric__hint">
+            {{ strmProxy?.runtime.url ? strmProxy.runtime.url : '未配置监听地址' }}
+          </p>
+          <ElButton size="small" @click="go('/service/alist')"> 查看控制 </ElButton>
         </GlassPanel>
       </ElCol>
 
