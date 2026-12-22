@@ -36,7 +36,7 @@ import { readSign } from '../config/sign.mjs'
 import { appendAppLog } from '../logs/app-log.mjs'
 import { metadataDownloadUrl } from '../alist/connectivity.mjs'
 import { cancelSync, clearSyncHistory, syncSnapshot } from '../sync/task.mjs'
-import { readSyncConfig } from '../sync/metadata.mjs'
+import { readStrmReplaceConfig } from '../sync/strm-config.mjs'
 import { replaceLocalStrmFiles } from '../sync/strm.mjs'
 
 const LOG_LIMIT = 400
@@ -610,12 +610,17 @@ export function createTask(input) {
   }
   if (type === 'strm_replace') {
     if (resolveMediaDir() === null) throw badRequest('尚未选择元数据目录', '请先授权一个元数据目录')
+    const strmFrom = typeof input.strmFrom === 'string' ? input.strmFrom.trim() : ''
+    const strmTo = typeof input.strmTo === 'string' ? input.strmTo.trim() : ''
+    if (strmFrom === '' || strmTo === '') throw badRequest('请先填写 STRM 替换前缀', '原前缀和替换前缀都不能为空')
     const now = Date.now()
     const task = {
       id: randomUUID(),
       type,
       package: 'strm_replace',
       label: 'STRM 批量替换',
+      strmFrom,
+      strmTo,
       dirs: [],
       status: 'pending',
       stage: 'queued',
@@ -800,16 +805,18 @@ function checkpoint(task) {
 async function runStrmReplaceTask(task) {
   const root = resolveMediaDir()
   if (root === null) throw new Error('尚未选择元数据目录')
-  const config = readSyncConfig()
-  if (config.strmFrom === '' || config.strmTo === '') {
-    throw new Error('请先在同步设置中填写 strm 地址替换的前缀')
+  const saved = readStrmReplaceConfig()
+  const strmFrom = typeof task.strmFrom === 'string' && task.strmFrom !== '' ? task.strmFrom : saved.strmFrom
+  const strmTo = typeof task.strmTo === 'string' && task.strmTo !== '' ? task.strmTo : saved.strmTo
+  if (strmFrom === '' || strmTo === '') {
+    throw new Error('请先填写 STRM 批量替换的前缀')
   }
   const base = join(root, 'xiaoya')
   const controller = new AbortController()
   taskAbortControllers.set(task.id, controller)
   patch(task, { status: 'running', stage: 'replacing', startedAt: Date.now(), message: '开始扫描本地 strm' })
   let lastProgress = 0
-  const result = await replaceLocalStrmFiles(base, config.strmFrom, config.strmTo, (progress) => {
+  const result = await replaceLocalStrmFiles(base, strmFrom, strmTo, (progress) => {
     if (Date.now() - lastProgress < 300 && progress.done < progress.total) return
     lastProgress = Date.now()
     patch(task, {

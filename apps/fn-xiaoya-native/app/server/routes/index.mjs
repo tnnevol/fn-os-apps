@@ -65,6 +65,7 @@ import { fetchTree } from '../sync/tree.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
 import { appendAppLog, readAppLog } from '../logs/app-log.mjs'
 import { readLogRetention, writeLogRetention } from '../logs/rotation.mjs'
+import { readStrmReplaceConfig, writeStrmReplaceConfig } from '../sync/strm-config.mjs'
 import { appLogSse, containerLogSse, syncSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { cancelSync, startSync, syncSnapshot } from '../sync/task.mjs'
@@ -832,6 +833,13 @@ export function registerRoutes(router) {
   router.post('/api/sync/cancel', async ({ user }) => {
     requireAdmin(user)
     return ok(cancelSync())
+  })
+
+  /** STRM 批量替换的独立配置。 */
+  router.get('/api/sync/strm/config', async () => ok(readStrmReplaceConfig()))
+  router.put('/api/sync/strm/config', async ({ user, body }) => {
+    requireAdmin(user)
+    return ok(writeStrmReplaceConfig(body ?? {}))
   })
 
   /** 目录树：由后端代理镜像抓取，避免浏览器跨域与直连不可达。 */

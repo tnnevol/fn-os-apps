@@ -314,9 +314,11 @@ export function fetchTasks() {
 
 export function createTask(payload: {
   type: string
-  package: string
+  package?: string
   dirs?: string[]
   restart?: boolean
+  strmFrom?: string
+  strmTo?: string
 }) {
   return request.post<ApiEnvelope<MetadataTask>>({ url: '/api/metadata/tasks', data: payload })
 }
@@ -326,6 +328,19 @@ export function clearTasks(statuses: string[] = []) {
     url: '/api/metadata/tasks/clear',
     data: { statuses }
   })
+}
+
+export interface StrmReplaceConfig {
+  strmFrom: string
+  strmTo: string
+}
+
+export function fetchStrmReplaceConfig() {
+  return request.get<ApiEnvelope<StrmReplaceConfig>>({ url: '/api/sync/strm/config' })
+}
+
+export function saveStrmReplaceConfig(config: StrmReplaceConfig) {
+  return request.put<ApiEnvelope<StrmReplaceConfig>>({ url: '/api/sync/strm/config', data: config })
 }
 
 export function fetchTask(id: string, logOffset = 0) {
