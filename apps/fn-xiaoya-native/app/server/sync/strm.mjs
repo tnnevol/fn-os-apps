@@ -1,16 +1,16 @@
 /**
  * strm 内容替换与 meta 标记的通用实现。
  *
- * 元数据增量同步、一次性全量修复以及后续任何维护脚本都必须走这里，
- * 避免三处各写一套「替换 + 生成 meta」逻辑。
+ * 元数据增量同步、STRM 批量替换以及后续维护脚本统一走这里，
+ * 避免多处各写一套「替换 + 生成 meta」逻辑。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
-/** meta 文件路径：文件名中必须带远端大小。 */
-export function strmMetaPath(localPath, remoteSize) {
-  return `${localPath}.${remoteSize}.meta`
+/** meta 文件路径：文件名中带用于标记的大小。 */
+export function strmMetaPath(localPath, size) {
+  return `${localPath}.${size}.meta`
 }
 
 /** 纯文本替换；from/to 为空时原样返回。 */
@@ -35,67 +35,93 @@ export function removeStrmMetas(localPath) {
   }
 }
 
-/** 原子写入 strm，并生成指定远端大小的空 meta。 */
+/** 原子写入文本；临时文件总是清理。 */
+function writeTextAtomic(localPath, text) {
+  const temporary = `${localPath}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporary, text, { mode: 0o644 })
+    renameSync(temporary, localPath)
+  }
+  finally {
+    rmSync(temporary, { force: true })
+  }
+}
+
+/** 同步用：写入已替换的 strm，并生成指定远端大小的空 meta。 */
 export function writeStrmFile(localPath, content, remoteSize, from = '', to = '') {
   const text = Buffer.isBuffer(content) ? content.toString('utf8') : String(content)
   const transformed = transformStrmText(text, from, to)
   mkdirSync(dirname(localPath), { recursive: true })
   removeStrmMetas(localPath)
-  const temporary = `${localPath}.${process.pid}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, transformed, { mode: 0o644 })
-    renameSync(temporary, localPath)
-    writeFileSync(strmMetaPath(localPath, remoteSize), '')
-  }
-  finally {
-    rmSync(temporary, { force: true })
-  }
+  writeTextAtomic(localPath, transformed)
+  writeFileSync(strmMetaPath(localPath, remoteSize), '')
   return { changed: transformed !== text, bytes: Buffer.byteLength(transformed) }
 }
 
-/** 就地修复一个本地 strm（用于全量脚本；不下载远端文件）。 */
-export function repairLocalStrmFile(localPath, remoteSize, from, to) {
+/**
+ * 批量替换单个本地 strm。
+ *
+ * 严格按用户预期：读取本地文件原始大小 → 先创建空 meta → 再替换内容。
+ * 不读取远端、不推导远端大小，也不会下载任何文件。
+ */
+export function replaceLocalStrmFile(localPath, from, to) {
   if (!existsSync(localPath)) return { ok: false, reason: 'missing' }
-  const before = readFileSync(localPath, 'utf8')
-  const result = writeStrmFile(localPath, before, remoteSize, from, to)
-  return { ok: true, changed: result.changed, bytes: result.bytes }
+  try {
+    const originalSize = statSync(localPath).size
+    removeStrmMetas(localPath)
+    // 先创建 meta；内容是空的，后续不写入任何标记内容。
+    writeFileSync(strmMetaPath(localPath, originalSize), '')
+    const before = readFileSync(localPath, 'utf8')
+    const after = transformStrmText(before, from, to)
+    if (after !== before) writeTextAtomic(localPath, after)
+    return { ok: true, changed: after !== before, originalSize, bytes: Buffer.byteLength(after) }
+  }
+  catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 /**
- * 全量修复入口：按远端条目列表就地改写本地 strm。
- *
- * 元数据同步与一次性修复脚本共用；只处理本地已存在的 .strm，
- * 不下载缺失文件，避免全量修复变成隐式全量下载。
+ * 全量扫描本地 xiaoya 目录，替换所有 strm；不访问远端。
  *
  * @param {string} mediaBase 本地 xiaoya 根
- * @param {Array<{dir:string,name:string,remoteSize:number}>} entries 远端条目
  * @param {string} from 原前缀
  * @param {string} to 新前缀
  * @param {(progress:{done:number,total:number,changed:number,failed:number})=>void} [onProgress]
  * @param {AbortSignal|null} [signal]
- * @returns {{done:number,changed:number,missing:number,failed:number}}
+ * @returns {{total:number,done:number,changed:number,failed:number}}
  */
-export function repairLocalStrmFiles(mediaBase, entries, from, to, onProgress, signal = null) {
-  const strms = entries.filter(entry => entry.name.toLowerCase().endsWith('.strm'))
+export function replaceLocalStrmFiles(mediaBase, from, to, onProgress, signal = null) {
+  const files = []
+  const walk = (dir) => {
+    if (signal?.aborted) return
+    let names
+    try {
+      names = readdirSync(dir, { withFileTypes: true })
+    }
+    catch {
+      return
+    }
+    for (const item of names) {
+      if (signal?.aborted) return
+      const full = join(dir, item.name)
+      if (item.isDirectory()) walk(full)
+      else if (item.isFile() && item.name.toLowerCase().endsWith('.strm')) files.push(full)
+    }
+  }
+  walk(mediaBase)
   let done = 0
   let changed = 0
-  let missing = 0
   let failed = 0
-  for (const entry of strms) {
-    if (signal?.aborted) throw new Error('同步已停止')
-    const localPath = join(mediaBase, entry.dir, entry.name.replace(/^\.\.?\//, '').replace(/^\//, ''))
-    const rel = relative(mediaBase, localPath)
-    if (rel.startsWith('..') || isAbsolute(rel)) {
-      failed += 1
-      continue
-    }
-    const result = repairLocalStrmFile(localPath, entry.remoteSize, from, to)
-    if (!result.ok) missing += 1
-    else if (result.changed) changed += 1
+  for (const file of files) {
+    if (signal?.aborted) throw new Error('替换已停止')
+    const result = replaceLocalStrmFile(file, from, to)
     if (result.ok) done += 1
-    onProgress?.({ done, total: strms.length, changed, failed })
+    else failed += 1
+    if (result.ok && result.changed) changed += 1
+    onProgress?.({ done: done + failed, total: files.length, changed, failed })
   }
-  return { done, changed, missing, failed }
+  return { total: files.length, done, changed, failed }
 }
 
 function readdirNames(dir) {

@@ -30,7 +30,7 @@ import { stateDir } from '../paths.mjs'
 import { resolveMediaDir } from '../trim/media-dir.mjs'
 import { assertKnownMirror, resolveMirror } from './mirror.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
-import { strmMetaPath, transformStrmText, writeStrmFile } from './strm.mjs'
+import { strmMetaPath, writeStrmFile } from './strm.mjs'
 
 
 /**
