@@ -30,8 +30,9 @@ function sdkLog(message: string): void {
      * /app/<app>/metadata/packages，baseURI 会把 api 拼到 /metadata/api/...
      * 变成 405/404，SDK 日志根本到不了应用日志。
      */
-    const base = document.querySelector('base')?.href ?? `${window.location.origin}/`
-    const url = new URL('api/system/client-log', base.endsWith('/') ? base : `${base}/`).toString()
+    // 网关 iframe 没有 <base>，按 /app/<应用> 路径前缀拼接；独立 Web 直接根路径。
+    const prefix = window.location.pathname.match(/^\/app\/[^/]+/)?.[0] ?? ''
+    const url = `${window.location.origin}${prefix}/api/system/client-log`
     void fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
