@@ -482,11 +482,11 @@
     await loadMirrors()
     // 目录授权状态由共享 store 提供，切换页面不会丢失
     void xiaoyaStore.refreshMedia()
-    void loadTree('')
-      .then((nodes) => {
-        treeData.value = nodes
-      })
-      .catch(() => undefined)
+    /*
+     * 不在这里预抓根目录：本页现在和元数据包/STRM 替换同页常驻，
+     * 镜像不可达时会在用户还没开始同步前就弹「抓取目录失败/网络异常」，
+     * 与当前操作无关。ElTreeSelect 的 lazy 根节点会在真正展开时再抓。
+     */
   })
 </script>
 
