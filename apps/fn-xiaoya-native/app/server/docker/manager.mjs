@@ -7,7 +7,7 @@
  * 命令与参数全部来自本模块的常量与已校验配置，路由只能选择动作名。
  */
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot, stateDir } from '../paths.mjs'
 import { hostProbeUrl, probeTvToken } from '../auth/health-check.mjs'
@@ -424,7 +424,20 @@ export function writeCompose(image = 'xiaoyaliu/alist:latest') {
   const path = join(composeDir, 'docker-compose.yaml')
   const includeEmby = readEmbyPortsSwitch()
   const ports = includeEmby ? [BASE_PORT, ...EMBY_PORTS] : [BASE_PORT]
-  writeFileSync(path, composeYaml({ image: safeImage, ports }), { mode: 0o644 })
+  /*
+   * 旧版本可能留下其它用户所有、0600 的 docker-compose.yaml，直接
+   * writeFileSync 会 EACCES，导致 Emby 端口开关保存后 compose 没有变化。
+   * 目录本身由应用用户创建且有写权限；同目录临时文件 + rename 可原子替换
+   * 旧文件，不依赖旧文件的属主/权限。
+   */
+  const temporary = `${path}.${process.pid}.tmp`
+  try {
+    writeFileSync(temporary, composeYaml({ image: safeImage, ports }), { mode: 0o644 })
+    renameSync(temporary, path)
+  }
+  finally {
+    rmSync(temporary, { force: true })
+  }
   return { path, image: safeImage }
 }
 
