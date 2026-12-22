@@ -310,7 +310,7 @@
           type="primary"
           :loading="composeActionLoading === 'start'"
           :disabled="
-            composeActionLoading === null
+            composeActionLoading === ''
               ? !compose || (compose.running === compose.total && compose.total > 0)
               : composeActionLoading !== 'start'
           "
@@ -322,7 +322,7 @@
           size="small"
           :loading="composeActionLoading === 'stop'"
           :disabled="
-            composeActionLoading === null
+            composeActionLoading === ''
               ? !compose || compose.running === 0
               : composeActionLoading !== 'stop'
           "
@@ -336,7 +336,7 @@
           plain
           :loading="composeActionLoading === 'clear'"
           :disabled="
-            composeActionLoading === null
+            composeActionLoading === ''
               ? !compose || compose.total === 0
               : composeActionLoading !== 'clear'
           "
