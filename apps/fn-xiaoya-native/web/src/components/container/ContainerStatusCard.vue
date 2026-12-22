@@ -181,7 +181,7 @@
         <span>
           <ElButton
             size="small"
-            :loading="actionLoading === 'update' || updateLoading"
+            :loading="actionLoading === 'update' || (actionLoading === null && updateLoading)"
             :disabled="
               actionsDisabled ||
               (actionLoading === null ? !updateAvailable : actionLoading !== 'update')

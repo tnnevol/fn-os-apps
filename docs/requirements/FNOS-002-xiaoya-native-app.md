@@ -243,6 +243,7 @@ lastVerified: 2026-12-15
 | 2026-12-22 | 容器卡片/Compose 操作改为按当前 action 单独 loading，其它按钮 disable；避免所有按钮同时 loading 或 loading+disabled |
 | 2026-12-22 | 任一容器/Compose 操作进行时，其它卡片与 Compose 按钮一并禁用，仅当前 action 按钮 loading |
 | 2026-12-22 | 修正 ContainerStatusCard 的 actionsDisabled 仅作用于更新按钮的问题，启动/停止/重启按钮同样禁用 |
+| 2026-12-22 | 更新按钮的检测 loading 只在无其它 action 时显示，避免容器操作时更新按钮同时 loading |
 | 2026-12-22 | 同步扫描进度改为百分比：按已处理目录/已发现目录估算 1%-10%，下载阶段 10%-100%，进度条与状态表均显示数字，不再显示「扫描中」 |
 | 2026-12-22 | 修复高级配置加载「接口不存在」：补上 /api/system/log-retention GET/PUT 路由 |
 | 2026-12-22 | 修复应用升级后容器停止：升级前记录 running 容器，升级/卸载回调识别 UPGRADE 时保留容器与数据，升级后按清单恢复原运行状态 |
