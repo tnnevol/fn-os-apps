@@ -30,6 +30,7 @@ import { stateDir } from '../paths.mjs'
 import { resolveMediaDir } from '../trim/media-dir.mjs'
 import { assertKnownMirror, resolveMirror } from './mirror.mjs'
 import { detectCapacity, MAX_CONCURRENCY, MIN_CONCURRENCY } from '../system/capacity.mjs'
+import { strmMetaPath, transformStrmText, writeStrmFile } from './strm.mjs'
 
 
 /**
@@ -456,7 +457,7 @@ function timeStrToUnix(text) {
  *
  * 目录层级必须保留：小雅按分类目录组织，同名文件在不同目录下是不同资源。
  */
-function localPathOf(mediaBase, entry) {
+export function localPathOf(mediaBase, entry) {
   const safeName = entry.name.replace(/^\.\.?\//, '').replace(/^\//, '')
   return join(mediaBase, entry.dir, safeName)
 }
@@ -474,7 +475,7 @@ export function needsSync(mediaBase, entry, options = {}) {
 
   if (entry.name.toLowerCase().endsWith('.strm')) {
     // 关键：meta 文件名里带「线上大小」，线上变了就不会命中
-    const metaPath = `${localPath}.${entry.remoteSize}.meta`
+    const metaPath = strmMetaPath(localPath, entry.remoteSize)
     return !existsSync(metaPath)
   }
 
@@ -522,26 +523,17 @@ export async function syncEntry(mediaBase, entry, config, signal = null, removeM
   let buffer = Buffer.from(await response.arrayBuffer())
 
   const isStrm = entry.name.toLowerCase().endsWith('.strm')
-  if (isStrm && config.strmFrom !== '' && config.strmTo !== '') {
-    const text = buffer.toString('utf8')
-    if (text.includes(config.strmFrom)) {
-      buffer = Buffer.from(text.split(config.strmFrom).join(config.strmTo), 'utf8')
-    }
-  }
-
   mkdirSync(dirname(localPath), { recursive: true })
   if (isStrm && typeof removeMeta === 'function') {
     // 线上大小/时间变化后旧标记失效，避免同名多个 meta 残留
     removeMeta(localPath)
   }
-  writeFileSync(localPath, buffer)
-
   if (isStrm) {
-    // 标记「已按线上大小 N 同步」，内容已被替换故不能用本地大小比较
-    const metaPath = `${localPath}.${entry.remoteSize}.meta`
-    writeFileSync(metaPath, '')
+    // 统一走 strm 模块：内容替换 + 原子写入 + 生成远端大小 meta
+    const result = writeStrmFile(localPath, buffer, entry.remoteSize, config.strmFrom, config.strmTo)
+    return { path: localPath, bytes: result.bytes, action }
   }
-
+  writeFileSync(localPath, buffer)
   return { path: localPath, bytes: buffer.length, action }
 }
 

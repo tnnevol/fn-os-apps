@@ -283,6 +283,22 @@ test('元数据同步：strm 用「线上大小」meta 判断，不比较本地�
   assert.equal(sync.needsSync(base, { ...entry, remoteSize: 2000 }), true)
 })
 
+test('strm 通用模块：元数据同步与全量修复共用替换/meta 逻辑', async () => {
+  const strm = await import('../app/server/sync/strm.mjs')
+  assert.equal(strm.transformStrmText('http://a/d/x', 'http://a', 'http://b'), 'http://b/d/x')
+  assert.equal(strm.strmMetaPath('/x/a.strm', 123), '/x/a.strm.123.meta')
+
+  const base = join(paths.mediaRoot, 'strm-common-test')
+  const file = join(base, '电影', 'a.strm')
+  mkdirSync(join(base, '电影'), { recursive: true })
+  writeFileSync(file, 'http://a/d/a')
+  const result = strm.repairLocalStrmFiles(base, [{ dir: '电影', name: 'a.strm', remoteSize: 123 }], 'http://a', 'http://b')
+  assert.equal(result.changed, 1)
+  assert.equal(readFileSync(file, 'utf8'), 'http://b/d/a')
+  assert.equal(readFileSync(`${file}.123.meta`, 'utf8'), '')
+  rmSync(base, { recursive: true, force: true })
+})
+
 test('元数据同步：本地路径保留分类目录，避免同名文件互相覆盖', async () => {
   const sync = await import('../app/server/sync/metadata.mjs')
   const base = join(paths.mediaRoot, 'sync-dir-test')
