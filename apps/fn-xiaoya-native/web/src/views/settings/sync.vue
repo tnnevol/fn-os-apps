@@ -173,7 +173,11 @@
     void router.push('/logs')
   }
 
-  const statusText = computed(() => STATUS_TEXT[state.value.status] ?? state.value.status)
+  const statusText = computed(() =>
+    state.value.stage === 'cleaning'
+      ? '清理中'
+      : (STATUS_TEXT[state.value.status] ?? state.value.status)
+  )
   const statusType = computed(() => {
     if (state.value.status === 'running') return 'primary'
     if (state.value.status === 'succeeded') return 'success'
@@ -565,6 +569,8 @@
         return 1
       case 'downloading':
         return 2
+      case 'cleaning':
+        return 3
       case 'done':
         return 4
       default:
@@ -580,6 +586,12 @@
 
   /** 扫描阶段也展示后端计算的整体进度百分比。 */
   const progressText = computed(() => `${progressPercent.value}%`)
+  /** 上次执行开始时间；没有历史状态时显示占位。 */
+  const lastRunText = computed(() => {
+    const value = state.value.startedAt
+    if (!value) return '—'
+    return new Date(value).toLocaleString('zh-CN', { hour12: false })
+  })
 
   function startSyncStream() {
     syncStream?.close()
@@ -836,6 +848,9 @@
         </ElDescriptionsItem>
         <ElDescriptionsItem label="进度">
           <span class="sync__progress-percent">{{ progressText }}</span>
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="上次执行">
+          {{ lastRunText }}
         </ElDescriptionsItem>
         <ElDescriptionsItem label="已更新">
           {{ state.downloaded }}

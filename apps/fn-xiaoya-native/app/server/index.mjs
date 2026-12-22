@@ -11,6 +11,7 @@ import { serveStatic } from './http/static.mjs'
 import { registerRoutes } from './routes/index.mjs'
 import { ensureDirs, gatewaySocket, isDev } from './paths.mjs'
 import { loadTasks } from './tasks/engine.mjs'
+import { recoverInterruptedSync } from './sync/task.mjs'
 import { startExistingContainers, stopExistingContainers } from './docker/manager.mjs'
 import { ensureLogRotator } from './logs/rotation.mjs'
 
@@ -26,6 +27,8 @@ async function main() {
   }
   // 恢复上次的任务列表：运行中的任务会被标成中断，避免面板显示假状态
   loadTasks()
+  // 同步任务状态同样自愈：上次进程退出时可能留下 running
+  recoverInterruptedSync()
 
   const router = createRouter()
   registerRoutes(router)

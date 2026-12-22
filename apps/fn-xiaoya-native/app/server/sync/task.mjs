@@ -434,6 +434,7 @@ async function runSync(mediaBase, config, signal = null) {
       clearInterval(downloadHeartbeat)
     }
 
+    writeState({ stage: 'cleaning', progress: 99, message: '正在清理失效标记…' })
     const touchedDirs = new Set(
       entries.filter(entry => entry.name.toLowerCase().endsWith('.strm')).map(entry => entry.dir)
     )
@@ -463,9 +464,36 @@ async function runSync(mediaBase, config, signal = null) {
   }
 }
 
+/**
+ * 应用重启后把上次残留的 running 状态收敛为失败，避免面板永远显示同步中。
+ * 进程退出时 runSync 的 finally 不一定执行，状态文件里的 running 必须自愈。
+ */
+export function recoverInterruptedSync() {
+  if (running !== null) return
+  const state = readSyncState()
+  if (state.status !== 'running') return
+  writeState({
+    status: 'failed',
+    stage: 'failed',
+    finishedAt: Date.now(),
+    message: '上次同步因应用重启中断，已标记为失败',
+  })
+  appendAppLog('上次同步因应用重启中断，已标记为失败', 'sync')
+}
+
 /** 供路由读取「上次结果」。 */
 export function syncSnapshot() {
-  const state = readSyncState()
+  let state = readSyncState()
+  if (state.status === 'running' && running === null) {
+    // 兜底：即使 startup 恢复没有跑（例如状态文件在运行期残留），读取时也自愈。
+    writeState({
+      status: 'failed',
+      stage: 'failed',
+      finishedAt: Date.now(),
+      message: '上次同步未正常结束，已标记为失败',
+    })
+    state = readSyncState()
+  }
   return { ...state, running: running !== null }
 }
 
