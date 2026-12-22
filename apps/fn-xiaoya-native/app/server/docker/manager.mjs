@@ -1133,6 +1133,13 @@ export async function extractWithGlue({ archive, mediaRoot, workdir, member = nu
   const safeWorkdir = String(workdir ?? '').replace(/\.\./g, '').replace(/^\/+/, '')
   const args = [
     'run', '--rm',
+    /*
+     * 解压容器默认是 root，曾导致媒体目录被写成 root 所有。
+     * 与后端进程保持同一应用用户，后续清理/替换才能正常读写。
+     */
+    ...(typeof process.getuid === 'function' && typeof process.getgid === 'function'
+      ? ['--user', `${process.getuid()}:${process.getgid()}`]
+      : []),
     '--security-opt', 'seccomp=unconfined',
     '-v', `${mediaRoot}:/media`,
     '-e', 'LANG=C.UTF-8',
