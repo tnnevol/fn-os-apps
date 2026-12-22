@@ -199,15 +199,24 @@ export async function isHostAvailable(): Promise<boolean> {
  * @returns 是否支持打开
  */
 export async function canOpenHostFiles(): Promise<boolean> {
-  const sdk = await getSdk()
+  let sdk = await getSdk()
   if (sdk === null) return false
+  /*
+   * SDK 的 ready 超时后 isStandaloneWeb 可能仍是 undefined；此时不能
+   * 直接当成 false，否则网关 iframe/App 的打开按钮会被永久隐藏。
+   * 先丢掉旧实例重试一次，再用网关 base 兜底。
+   */
+  if (sdk.isStandaloneWeb === undefined) {
+    sdkPromise = null
+    sdk = await getSdk()
+    if (sdk === null) return false
+  }
+  // 网关内允许 iframe/App；NAS Web 网关独立页明确 standalone=true 时仍隐藏。
+  if (isGatewayPage()) return sdk.isStandaloneWeb !== true
   /*
    * 不能用 getHostCapabilities().runtime 判断：飞牛 iframe 的 SYN-ACK
    * 里 host.runtime 可能报 "web"，但页面实际仍可调用 openFileManager。
-   * 按 SDK 环境字段判断：
-   * - NAS iframe：isWeb=true,  isStandaloneWeb=false；
-   * - NAS App：  isWeb=false, isStandaloneWeb=false；
-   * - 独立 Web： isWeb=true,  isStandaloneWeb=true。
+   * 非网关独立 Web（isStandaloneWeb=true）隐藏打开入口。
    */
   return sdk.isStandaloneWeb === false
 }
@@ -469,6 +478,13 @@ export async function openFileInHost(
     await withRejectTimeout(sdk.openFile(path), 15_000)
     return { supported: true }
   } catch {
+    // 某些宿主版本的 openFile 桥没有实现，退回系统文件详情页。
+    try {
+      await withRejectTimeout(sdk.showFileDetails([path]), 15_000)
+      return { supported: true }
+    } catch {
+      // 继续用新实例重试一次。
+    }
     try {
       sdkPromise = null
       const fresh = await getSdk()
