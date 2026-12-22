@@ -213,6 +213,14 @@ export function registerRoutes(router) {
     return ok(readAppLog(Number.isNaN(tail) ? 500 : tail))
   })
 
+  /** 前端 JS SDK 诊断日志：只记录环境/方法/错误，不记录凭据。 */
+  router.post('/api/system/client-log', async ({ body }) => {
+    const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 2000) : ''
+    if (message === '') return ok({ logged: false })
+    appendAppLog(message, 'sdk')
+    return ok({ logged: true })
+  })
+
   /** 应用日志保留策略。 */
   router.get('/api/system/log-retention', async () => ok({ days: readLogRetention() }))
 

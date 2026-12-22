@@ -18,6 +18,25 @@
  */
 import { TrimApp } from '@trimjs/web-app'
 
+/** 当前依赖的 JS SDK 版本；升级 package.json 时同步更新。 */
+const SDK_VERSION = '0.6.0'
+
+/** 把 SDK 诊断发送到应用日志（失败不影响业务，也不记录凭据）。 */
+function sdkLog(message: string): void {
+  const text = `[sdk ${SDK_VERSION}] ${message}`
+  try {
+    // 用 document.baseURI 兼容网关 /app/<app>/ 前缀与独立 Web 的根路径。
+    const url = new URL('api/system/client-log', document.baseURI).toString()
+    void fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text })
+    }).catch(() => undefined)
+  } catch {
+    // 日志失败不影响 SDK 调用
+  }
+}
+
 /** 目录选择器可展示的侧边栏分组。 */
 type SidebarGroup = 'myFiles' | 'otherShare' | 'external' | 'remote' | 'favorites' | 'team'
 
@@ -43,6 +62,9 @@ let sdkPromise: Promise<TrimApp | null> | null = null
 async function getSdk(): Promise<TrimApp | null> {
   if (sdkPromise !== null) return sdkPromise
   sdkPromise = (async () => {
+    const started = performance.now()
+    const gateway = isGatewayPage()
+    sdkLog(`init start gateway=${gateway} base=${document.baseURI} ua=${navigator.userAgent}`)
     try {
       // 静态导入：动态 import 在升级后的旧 chunk 上会出现「无法加载飞牛 SDK」，
       // 静态依赖保证 SDK 始终随主包加载。
@@ -60,7 +82,24 @@ async function getSdk(): Promise<TrimApp | null> {
       try {
         await withTimeout(sdk.ready(), 9_000)
         readyOk = true
-      } catch {
+        sdkLog(
+          `ready ok ${Math.round(performance.now() - started)}ms isWeb=${String(sdk.isWeb)} standalone=${String(sdk.isStandaloneWeb)}`
+        )
+        try {
+          const platform = await withTimeout(sdk.getPlatformConfig(), 3000)
+          if (platform !== undefined)
+            sdkLog(
+              `platform app=${platform.appVersion ?? '—'} system=${platform.systemVersion} lang=${platform.language}`
+            )
+        } catch (error) {
+          sdkLog(
+            `getPlatformConfig failed: ${error instanceof Error ? error.message : String(error)}`
+          )
+        }
+      } catch (error) {
+        sdkLog(
+          `ready timeout/failed after ${Math.round(performance.now() - started)}ms: ${error instanceof Error ? error.message : String(error)}`
+        )
         // 保留 sdk：宿主内嵌场景下直接调用页面能力仍然有效
       }
       if (!readyOk) {
@@ -72,13 +111,17 @@ async function getSdk(): Promise<TrimApp | null> {
          */
         try {
           await withTimeout(sdk.reconnectHost(), 9_000)
-        } catch {
-          // 仍失败时由具体调用返回错误，不在这里阻断
+          sdkLog(
+            `reconnect done isWeb=${String(sdk.isWeb)} standalone=${String(sdk.isStandaloneWeb)}`
+          )
+        } catch (error) {
+          sdkLog(`reconnect failed: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
       return sdk
-    } catch {
+    } catch (error) {
       // 初始化失败：清空缓存，下次点击可重新探测（例如用户在桌面里重新打开）
+      sdkLog(`init failed: ${error instanceof Error ? error.message : String(error)}`)
       sdkPromise = null
       return null
     }
@@ -212,13 +255,23 @@ export async function canOpenHostFiles(): Promise<boolean> {
     if (sdk === null) return false
   }
   // 网关内允许 iframe/App；NAS Web 网关独立页明确 standalone=true 时仍隐藏。
-  if (isGatewayPage()) return sdk.isStandaloneWeb !== true
+  if (isGatewayPage()) {
+    const ok = sdk.isStandaloneWeb !== true
+    sdkLog(
+      `canOpen gateway result=${ok} isWeb=${String(sdk.isWeb)} standalone=${String(sdk.isStandaloneWeb)}`
+    )
+    return ok
+  }
   /*
    * 不能用 getHostCapabilities().runtime 判断：飞牛 iframe 的 SYN-ACK
    * 里 host.runtime 可能报 "web"，但页面实际仍可调用 openFileManager。
    * 非网关独立 Web（isStandaloneWeb=true）隐藏打开入口。
    */
-  return sdk.isStandaloneWeb === false
+  const ok = sdk.isStandaloneWeb === false
+  sdkLog(
+    `canOpen standalone result=${ok} isWeb=${String(sdk.isWeb)} standalone=${String(sdk.isStandaloneWeb)}`
+  )
+  return ok
 }
 
 /**
@@ -283,14 +336,17 @@ export async function pickSharedFolder(): Promise<PickResult> {
 
   // 网关环境（iframe / NAS App / NAS Web 独立页）优先使用宿主 SDK 授权。
   if (isGatewayPage()) {
+    sdkLog('pickSharedFolder: gateway -> pickViaHost')
     return pickViaHost(sdk)
   }
 
   // 真正脱离网关的独立 Web：用 openURL 打开系统授权页的新标签页。
   if (await resolveStandalone(sdk)) {
+    sdkLog('pickSharedFolder: standalone -> openAuthWindow/openURL')
     return openAuthWindow(sdk)
   }
 
+  sdkLog('pickSharedFolder: fallback -> pickViaHost')
   return pickViaHost(sdk)
 }
 
@@ -427,10 +483,15 @@ export async function openPathInFileManager(
   }
   // NAS App 的 isWeb=false，即使 standalone 标志异常也不能拦截
   if (sdk.isWeb === true && sdk.isStandaloneWeb === true) {
+    sdkLog(`openFileManager blocked path=${path}`)
     return { supported: false, reason: '请在飞牛桌面中打开本应用后再使用文件管理器' }
   }
+  sdkLog(
+    `openFileManager start path=${path} isWeb=${String(sdk.isWeb)} standalone=${String(sdk.isStandaloneWeb)}`
+  )
   try {
     await withRejectTimeout(sdk.openFileManager(path), 15_000)
+    sdkLog('openFileManager ok')
     return { supported: true }
   } catch {
     /*
@@ -446,11 +507,15 @@ export async function openPathInFileManager(
         return { supported: true }
       }
     } catch (retryError) {
+      sdkLog(
+        `openFileManager failed: ${retryError instanceof Error ? retryError.message : String(retryError)}`
+      )
       return {
         supported: false,
         reason: retryError instanceof Error ? retryError.message : String(retryError)
       }
     }
+    sdkLog('openFileManager failed after retry')
     return { supported: false, reason: '无法连接飞牛宿主，请刷新页面后重试' }
   }
 }
@@ -472,10 +537,15 @@ export async function openFileInHost(
     return { supported: false, reason: '当前环境无法加载飞牛 SDK' }
   }
   if (sdk.isWeb === true && sdk.isStandaloneWeb === true) {
+    sdkLog(`openFile blocked path=${path}`)
     return { supported: false, reason: '请在飞牛桌面中打开本应用后再打开文件' }
   }
+  sdkLog(
+    `openFile start path=${path} isWeb=${String(sdk.isWeb)} standalone=${String(sdk.isStandaloneWeb)}`
+  )
   try {
     await withRejectTimeout(sdk.openFile(path), 15_000)
+    sdkLog('openFile ok')
     return { supported: true }
   } catch {
     // 某些宿主版本的 openFile 桥没有实现，退回系统文件详情页。
@@ -493,11 +563,15 @@ export async function openFileInHost(
         return { supported: true }
       }
     } catch (retryError) {
+      sdkLog(
+        `openFile failed: ${retryError instanceof Error ? retryError.message : String(retryError)}`
+      )
       return {
         supported: false,
         reason: retryError instanceof Error ? retryError.message : String(retryError)
       }
     }
+    sdkLog('openFile failed after retry')
     return { supported: false, reason: '无法连接飞牛宿主，请刷新页面后重试' }
   }
 }
