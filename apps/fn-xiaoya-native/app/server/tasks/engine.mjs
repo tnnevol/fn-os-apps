@@ -35,7 +35,7 @@ import { mediaSubdir, resolveMediaDir } from '../trim/media-dir.mjs'
 import { readSign } from '../config/sign.mjs'
 import { appendAppLog } from '../logs/app-log.mjs'
 import { metadataDownloadUrl } from '../alist/connectivity.mjs'
-import { cancelSync, syncSnapshot } from '../sync/task.mjs'
+import { cancelSync, clearSyncHistory, syncSnapshot } from '../sync/task.mjs'
 import { readSyncConfig } from '../sync/metadata.mjs'
 import { replaceLocalStrmFiles } from '../sync/strm.mjs'
 
@@ -714,6 +714,31 @@ export function createTask(input) {
     }
   })
   return summary(task)
+}
+
+/** 清除已结束的任务记录；默认清除全部，也可按状态筛选。 */
+export function clearTaskRecords(statuses = []) {
+  const clearable = new Set(['succeeded', 'failed', 'cancelled', 'interrupted'])
+  const wanted = Array.isArray(statuses) && statuses.length > 0 ? new Set(statuses) : null
+  let cleared = 0
+  let skipped = 0
+  for (const [id, task] of [...tasks.entries()]) {
+    if (!clearable.has(task.status)) {
+      skipped += 1
+      continue
+    }
+    if (wanted !== null && !wanted.has(task.status)) continue
+    tasks.delete(id)
+    cleared += 1
+  }
+  const sync = syncTaskView()
+  if (sync !== null && clearable.has(sync.status) && (wanted === null || wanted.has(sync.status))) {
+    clearSyncHistory()
+    cleared += 1
+  }
+  persist()
+  taskEvents.emit('change', null)
+  return { cleared, skipped }
 }
 
 /** 请求取消。 */

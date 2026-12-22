@@ -12,9 +12,15 @@
   import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
   import { storeToRefs } from 'pinia'
   import { useXiaoyaStore } from '@/store/modules/xiaoya'
-  import { ElMessage } from 'element-plus'
+  import { ElMessage, ElMessageBox } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
-  import { cancelTask, eventStreamUrl, fetchTask, type MetadataTask } from '@/api/xiaoya'
+  import {
+    cancelTask,
+    clearTasks,
+    eventStreamUrl,
+    fetchTask,
+    type MetadataTask
+  } from '@/api/xiaoya'
   import { openPathInFileManager } from '@/utils/trimAuth'
 
   defineOptions({ name: 'TasksPanel' })
@@ -122,6 +128,26 @@
     }
   }
 
+  /** 清除已结束任务记录；有筛选时只清当前筛选状态。 */
+  async function clearRecords() {
+    const filtered = selectedStatuses.value.length > 0
+    const scope = filtered ? '当前筛选状态' : '全部已结束任务'
+    try {
+      await ElMessageBox.confirm(
+        `确定清除${scope}的任务记录吗？运行中和排队中的任务不会被清除。`,
+        '清除任务记录',
+        { type: 'warning', confirmButtonText: '清除', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+    const res = await clearTasks(selectedStatuses.value)
+    ElMessage.success(`已清除 ${res.data.cleared} 条任务记录`)
+    detail.value = null
+    drawer.value = false
+    await xiaoyaStore.refreshTasks()
+  }
+
   /** 手动刷新时的 loading；SSE 推送不动它 */
   const manualLoading = ref(false)
 
@@ -227,6 +253,7 @@
             />
           </ElSelect>
           <ElButton size="small" :loading="manualLoading" @click="doRefresh"> 刷新 </ElButton>
+          <ElButton size="small" type="danger" plain @click="clearRecords"> 清除记录 </ElButton>
         </div>
       </template>
 

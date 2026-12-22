@@ -174,6 +174,25 @@ export function cancelSync() {
   return syncSnapshot()
 }
 
+/** 清除同步任务的历史展示记录；运行中的同步不允许清除。 */
+export function clearSyncHistory() {
+  if (running !== null) throw conflict('同步任务运行中', '请等待当前同步结束后再清除记录')
+  writeState({
+    status: 'idle',
+    startedAt: null,
+    finishedAt: null,
+    total: 0,
+    done: 0,
+    downloaded: 0,
+    skipped: 0,
+    failed: 0,
+    message: '',
+    stage: 'idle',
+    progress: 0,
+    logs: [],
+  })
+}
+
 /** 同步清单：记录应用实际同步过的文件，用于安全判断“线上已删除”。 */
 const MANIFEST_NAME = 'sync-manifest.json'
 

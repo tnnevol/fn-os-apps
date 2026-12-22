@@ -321,6 +321,13 @@ export function createTask(payload: {
   return request.post<ApiEnvelope<MetadataTask>>({ url: '/api/metadata/tasks', data: payload })
 }
 
+export function clearTasks(statuses: string[] = []) {
+  return request.post<ApiEnvelope<{ cleared: number; skipped: number }>>({
+    url: '/api/metadata/tasks/clear',
+    data: { statuses }
+  })
+}
+
 export function fetchTask(id: string, logOffset = 0) {
   return request.get<ApiEnvelope<MetadataTask>>({
     url: `/api/metadata/tasks/${id}`,

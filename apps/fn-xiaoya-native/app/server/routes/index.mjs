@@ -33,7 +33,7 @@ import {
   tvTokenUrlFor,
   writeAlistImage,
 } from '../docker/manager.mjs'
-import { cancelTask, cleanupArchive, createTask, getTask, invalidateExtractedMarkers, listTasks, packageRemoteMeta, packagesStatus } from '../tasks/engine.mjs'
+import { cancelTask, cleanupArchive, clearTaskRecords, createTask, getTask, invalidateExtractedMarkers, listTasks, packageRemoteMeta, packagesStatus } from '../tasks/engine.mjs'
 import { create115Qr, createAlipanQr, DEFAULT_QRCODE_APP, poll115Qr, pollAlipanQr, QRCODE_APPS } from '../auth/pan.mjs'
 import { createTvTokenQr, pollTvTokenQr, readOpenTokenMode, TV_TOKEN_ENDPOINT, writeOpenTokenMode } from '../auth/tv-token.mjs'
 import { qrStatusSse } from '../auth/qr-sse.mjs'
@@ -872,6 +872,12 @@ export function registerRoutes(router) {
   router.post('/api/metadata/tasks', async ({ user, body }) => {
     requireAdmin(user)
     return ok(createTask({ type: body?.type, package: body?.package, dirs: body?.dirs }))
+  })
+
+  /** 清除任务记录；statuses 为空表示全部，只清已结束任务。 */
+  router.post('/api/metadata/tasks/clear', async ({ user, body }) => {
+    requireAdmin(user)
+    return ok(clearTaskRecords(Array.isArray(body?.statuses) ? body.statuses : []))
   })
 
   router.get('/api/metadata/tasks/:id', async ({ params, query }) => {
