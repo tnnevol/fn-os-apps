@@ -816,7 +816,7 @@ async function runStrmReplaceTask(task) {
   const controller = new AbortController()
   taskAbortControllers.set(task.id, controller)
   patch(task, { status: 'running', stage: 'replacing', startedAt: Date.now(), message: '开始扫描本地 strm' })
-  log(task, '开始扫描本地 strm 文件（不访问远端）')
+  log(task, '开始扫描本地 strm 文件')
   let lastProgress = 0
   const result = await replaceLocalStrmFiles(base, strmFrom, strmTo, (progress) => {
     if (Date.now() - lastProgress < 300 && progress.done < progress.total) return
