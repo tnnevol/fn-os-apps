@@ -1,5 +1,28 @@
 #!/bin/bash
+#
+# uninstall_init —— 卸载前记录升级场景的容器状态
+#
+# 正常卸载会由 uninstall_callback 清理容器；但应用更新也会经过卸载流程。
+# 这里额外记录一次 running 容器，确保即使框架先停掉 cmd/main 仍有清单可恢复。
+#
+set -e
 
-### 卸载前调用：停掉后端与容器，避免卸载时占用资源
+STATE_FILE="${TRIM_PKGVAR}/upgrade-containers.txt"
 
+is_upgrade() {
+    [ "${TRIM_APP_STATUS:-}" = "UPGRADE" ] ||
+        [ -n "${TRIM_OLD_APPVER:-}" ] ||
+        [ -n "${TRIM_TEMP_UPGRADE_FOLDER:-}" ]
+}
+
+if ! is_upgrade || ! command -v docker >/dev/null 2>&1; then
+    exit 0
+fi
+
+mkdir -p "${TRIM_PKGVAR}"
+docker ps \
+    --filter label=com.docker.compose.project=fn-xiaoya-native \
+    --format '{{.Names}}' >"${STATE_FILE}.tmp" 2>/dev/null || true
+mv -f "${STATE_FILE}.tmp" "${STATE_FILE}" 2>/dev/null || true
+echo "[uninstall_init] 升级场景，记录运行中容器：$(tr '\n' ' ' <"${STATE_FILE}" 2>/dev/null || true)"
 exit 0

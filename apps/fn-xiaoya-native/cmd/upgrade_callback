@@ -27,10 +27,21 @@ mkdir -p \
     "${STATE_DIR}" \
     "${COMPOSE_DIR}"
 
-# 旧版本的容器可能还在用旧配置，先停掉再让生命周期脚本按新模板启动
-if command -v docker >/dev/null 2>&1 && [ -d "${COMPOSE_DIR}" ]; then
-    log "停止旧容器以便按新版本模板重建"
-    docker compose --project-directory "${COMPOSE_DIR}" -p "fn-xiaoya-native" stop 2>&1 | sed 's/^/[docker] /' || true
+# 升级前 running 的容器：卸载回调已保留容器，这里按清单恢复运行。
+# 升级前本来停止的容器不会被启动，保持用户原状态。
+STATE_FILE="${TRIM_PKGVAR}/upgrade-containers.txt"
+if [ -f "${STATE_FILE}" ]; then
+    if command -v docker >/dev/null 2>&1; then
+        while IFS= read -r name; do
+            [ -n "${name}" ] || continue
+            log "恢复升级前运行的容器：${name}"
+            docker start "${name}" 2>&1 | sed 's/^/[docker] /' || true
+        done <"${STATE_FILE}"
+    fi
+    rm -f "${STATE_FILE}"
+    log "容器状态已恢复"
+else
+    log "无升级前容器状态记录，保持当前状态"
 fi
 
 # 兼容脚本时代可能存在的配置文件：只创建缺失项，不改内容

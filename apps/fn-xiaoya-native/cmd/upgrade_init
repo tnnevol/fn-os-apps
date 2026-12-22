@@ -1,5 +1,30 @@
 #!/bin/bash
+#
+# upgrade_init —— 升级前记录容器运行状态
+#
+# 飞牛升级应用时会先走卸载/停止流程。这里在框架停掉容器之前记录
+# 本应用当前处于 running 的容器名称；upgrade_callback 再按这份清单
+# 恢复，避免用户升级后容器全部变成停止状态。
+#
+set -e
 
-### 升级前调用：备份当前配置，升级失败时可回滚
+STATE_FILE="${TRIM_PKGVAR}/upgrade-containers.txt"
 
+log() {
+    echo "[upgrade_init] $1"
+}
+
+if ! command -v docker >/dev/null 2>&1; then
+    log "docker 不可用，跳过容器状态记录"
+    exit 0
+fi
+
+# 仅记录运行中的容器，不记录已停止的；没有运行中的容器时保存空文件，
+# upgrade_callback 会据此保持更新前的停止状态。
+mkdir -p "${TRIM_PKGVAR}"
+docker ps \
+    --filter label=com.docker.compose.project=fn-xiaoya-native \
+    --format '{{.Names}}' >"${STATE_FILE}.tmp" 2>/dev/null || true
+mv -f "${STATE_FILE}.tmp" "${STATE_FILE}"
+log "已记录升级前运行中的容器：$(tr '\n' ' ' <"${STATE_FILE}")"
 exit 0

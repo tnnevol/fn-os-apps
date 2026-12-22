@@ -54,5 +54,17 @@ if [ ! -f "${COMPOSE_DIR}/image.txt" ]; then
     echo "xiaoyaliu/alist:latest" >"${COMPOSE_DIR}/image.txt"
 fi
 
+# 某些更新流程可能走 install_callback 而不是 upgrade_callback；
+# 若升级前记录了 running 容器，在这里补一次恢复。
+STATE_FILE="${TRIM_PKGVAR}/upgrade-containers.txt"
+if [ -f "${STATE_FILE}" ] && command -v docker >/dev/null 2>&1; then
+    while IFS= read -r name; do
+        [ -n "${name}" ] || continue
+        log "恢复升级前运行的容器：${name}"
+        docker start "${name}" 2>&1 | sed 's/^/[docker] /' || true
+    done <"${STATE_FILE}"
+    rm -f "${STATE_FILE}"
+fi
+
 log "初始化完成。请在应用面板中完成网盘授权后启动小雅。"
 exit 0

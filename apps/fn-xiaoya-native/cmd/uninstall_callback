@@ -29,29 +29,44 @@ if [ -f "${TRIM_PKGVAR}/server.pid" ]; then
 fi
 rm -f "${TRIM_APPDEST}/app.sock"
 
-# 容器与网络：只按本应用的项目名清理
-if command -v docker >/dev/null 2>&1 && [ -d "${COMPOSE_DIR}" ]; then
-    log "清理容器与网络（项目：${PROJECT_NAME}）"
-    docker compose --project-directory "${COMPOSE_DIR}" -p "${PROJECT_NAME}" down --remove-orphans 2>&1 | sed 's/^/[docker] /' || true
+# 应用更新也会经过卸载回调：此时不能 down，否则新版本启动时容器已被删除。
+# 运行状态由 upgrade_init/uninstall_init 记录，upgrade_callback 负责恢复。
+is_upgrade() {
+    [ "${TRIM_APP_STATUS:-}" = "UPGRADE" ] ||
+        [ -n "${TRIM_OLD_APPVER:-}" ] ||
+        [ -n "${TRIM_TEMP_UPGRADE_FOLDER:-}" ]
+}
+if is_upgrade; then
+    log "升级流程：保留现有容器，不执行 compose down"
 else
-    log "跳过容器清理（Docker 不可用或未初始化）"
+    # 正常卸载：只按本应用的项目名清理容器与网络
+    if command -v docker >/dev/null 2>&1 && [ -d "${COMPOSE_DIR}" ]; then
+        log "清理容器与网络（项目：${PROJECT_NAME}）"
+        docker compose --project-directory "${COMPOSE_DIR}" -p "${PROJECT_NAME}" down --remove-orphans 2>&1 | sed 's/^/[docker] /' || true
+    else
+        log "跳过容器清理（Docker 不可用或未初始化）"
+    fi
 fi
 
-# 数据清理：只有用户在卸载向导中选择删除时才执行
-case "${wizard_data_action:-keep}" in
-delete)
-    log "按用户选择删除应用数据"
-    # 只删除应用自己创建的子目录
-    rm -rf "${CONFIG_DIR}" "${MEDIA_DIR}" "${STATE_DIR}" "${COMPOSE_DIR}"
-    log "应用数据已删除"
-    ;;
-keep)
-    log "保留应用数据：${CONFIG_DIR} 与 ${MEDIA_DIR}"
-    ;;
-*)
-    log "未知的数据处理选项：${wizard_data_action}，按保留处理"
-    ;;
-esac
+# 数据清理：升级流程永远保留；正常卸载才按用户选择执行
+if is_upgrade; then
+    log "升级流程：保留应用数据"
+else
+    case "${wizard_data_action:-keep}" in
+    delete)
+        log "按用户选择删除应用数据"
+        # 只删除应用自己创建的子目录
+        rm -rf "${CONFIG_DIR}" "${MEDIA_DIR}" "${STATE_DIR}" "${COMPOSE_DIR}"
+        log "应用数据已删除"
+        ;;
+    keep)
+        log "保留应用数据：${CONFIG_DIR} 与 ${MEDIA_DIR}"
+        ;;
+    *)
+        log "未知的数据处理选项：${wizard_data_action}，按保留处理"
+        ;;
+    esac
+fi
 
 log "卸载清理完成"
 exit 0

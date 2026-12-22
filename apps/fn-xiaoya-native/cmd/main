@@ -31,6 +31,14 @@ find_orphans() {
 # 仍然不会把容器留在后台。
 stop_containers() {
     command -v docker >/dev/null 2>&1 || return 0
+    # 升级时框架会先调用 main stop：在停容器前记录 running 清单，
+    # 供 upgrade_callback 恢复；普通停止不写该文件。
+    if [ "${TRIM_APP_STATUS:-}" = "UPGRADE" ]; then
+        running=$(docker ps --filter label=com.docker.compose.project=fn-xiaoya-native --format '{{.Names}}' 2>/dev/null || true)
+        if [ -n "${running}" ]; then
+            printf '%s\n' "${running}" >"${TRIM_PKGVAR}/upgrade-containers.txt"
+        fi
+    fi
     ids=$(docker ps -q --filter label=com.docker.compose.project=fn-xiaoya-native 2>/dev/null || true)
     if [ -n "${ids}" ]; then
         log_msg "Stopping containers ..."
