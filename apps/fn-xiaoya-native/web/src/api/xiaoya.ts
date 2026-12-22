@@ -623,6 +623,25 @@ export function fetchOpenTokenMode() {
 }
 
 /** TV 连接器状态。 */
+export interface CleanerStatus {
+  exists: boolean
+  running: boolean
+  statusText: string
+  image: string
+  ports?: string[]
+}
+
+export function fetchCleanerStatus() {
+  return request.get<ApiEnvelope<CleanerStatus>>({ url: '/api/cleaner/status' })
+}
+
+export function cleanerAction(action: 'start' | 'stop' | 'restart' | 'update') {
+  return request.post<ApiEnvelope<{ action: string; message: string }>>({
+    url: '/api/cleaner/action',
+    data: { action }
+  })
+}
+
 export interface TvConnectorStatus {
   exists: boolean
   running: boolean

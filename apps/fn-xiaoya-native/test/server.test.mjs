@@ -841,6 +841,10 @@ test('compose：TV Token 连接器与小雅同项目启停', async () => {
    */
   assert.match(yaml, /container_name: fn-xiaoya-aliyuntvtoken/)
   assert.match(yaml, /"34278:34278"/)
+  assert.match(yaml, /container_name: xiaoya-115cleaner/)
+  assert.match(yaml, /image: ddsderek\/xiaoya-115cleaner:latest/)
+  assert.match(yaml, /LANG=zh_CN.UTF-8/)
+  assert.match(yaml, /depends_on:\n {6}- alist/)
 
   const tvStatus = await manager.tvConnectorStatus()
   assert.equal(typeof tvStatus.running, 'boolean')

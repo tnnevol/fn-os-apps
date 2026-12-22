@@ -50,6 +50,10 @@ function setDesiredContainer(service, enabled) {
 
 /** TV Token 连接器：镜像、容器名与容器内访问地址。 */
 const TV_TOKEN_IMAGE = 'ddsderek/xiaoya-glue:aliyuntvtoken_connector'
+/** 115 清理服务：独立伴随容器，按需启动。 */
+const CLEANER_IMAGE = 'ddsderek/xiaoya-115cleaner:latest'
+export const CLEANER_CONTAINER = 'xiaoya-115cleaner'
+const CLEANER_SERVICE = 'xiaoya-115cleaner'
 export const TV_TOKEN_CONTAINER = 'fn-xiaoya-aliyuntvtoken'
 
 /** compose 里的服务名：compose 子命令按服务名寻址，不是容器名。 */
@@ -190,6 +194,20 @@ ${portLines}
 ${tvPortLine}
     environment:
       TZ: Asia/Shanghai
+
+  # 115 清理服务：由「小雅服务」页的独立卡片按需启动，不阻塞小雅本体。
+  xiaoya-115cleaner:
+    image: ${CLEANER_IMAGE}
+    container_name: ${CLEANER_CONTAINER}
+    volumes:
+      - "${configDir}:/data"
+    environment:
+      - TZ=Asia/Shanghai
+      - LANG=zh_CN.UTF-8
+    depends_on:
+      - alist
+    networks:
+      - default
 `
 }
 
@@ -260,6 +278,55 @@ export async function tvConnectorAction(action) {
   await runCompose('restart', [TV_TOKEN_SERVICE], { timeoutMs: 180_000 })
   setDesiredContainer(TV_TOKEN_SERVICE, true)
   return { action, message: 'TV 连接器已重启' }
+}
+
+/**
+ * 115 清理服务状态。
+ *
+ * 独立伴随容器，用户可在「小雅服务」页单独启动/停止；
+ * 不参与小雅本体启动成功与否。
+ */
+export async function cleanerStatus() {
+  const result = await runDocker([
+    'ps', '-a',
+    '--filter', `name=^/${CLEANER_CONTAINER}$`,
+    '--format', '{{.Status}}\t{{.Ports}}',
+  ])
+  const raw = result.code === 0 ? result.stdout.trim() : ''
+  const [statusText = '', portText = ''] = raw.split('\t')
+  return {
+    exists: raw !== '',
+    running: /^Up /i.test(statusText),
+    statusText,
+    image: CLEANER_IMAGE,
+    ports: portText === '' ? [] : portText.split(',').map(item => item.trim()).filter(Boolean),
+  }
+}
+
+/** 启动/停止/重启/更新 115 清理服务。 */
+export async function cleanerAction(action) {
+  if (!['start', 'stop', 'restart', 'update'].includes(action)) {
+    throw badRequest(`不支持的操作：${action}`, '仅支持启动、停止、重启、更新')
+  }
+  if (action === 'start') {
+    await runCompose('up', ['-d', CLEANER_SERVICE], { timeoutMs: 600_000 })
+    setDesiredContainer(CLEANER_SERVICE, true)
+    return { action, message: '115 清理服务已启动' }
+  }
+  if (action === 'stop') {
+    await runCompose('stop', [CLEANER_SERVICE], { timeoutMs: 120_000 })
+    setDesiredContainer(CLEANER_SERVICE, false)
+    return { action, message: '115 清理服务已停止' }
+  }
+  if (action === 'update') {
+    await runCompose('pull', [CLEANER_SERVICE], { timeoutMs: 600_000 })
+    await runCompose('up', ['-d', '--force-recreate', CLEANER_SERVICE], { timeoutMs: 600_000 })
+    setDesiredContainer(CLEANER_SERVICE, true)
+    return { action, message: '115 清理服务已更新' }
+  }
+  await runCompose('restart', [CLEANER_SERVICE], { timeoutMs: 120_000 })
+  setDesiredContainer(CLEANER_SERVICE, true)
+  return { action, message: '115 清理服务已重启' }
 }
 
 /**
@@ -1182,7 +1249,7 @@ export async function composeAction(action) {
   if (action === 'start') {
     await migrateLegacyTvProject()
     await runCompose('up', ['-d'], { timeoutMs: 600_000 })
-    writeDesiredContainers(['alist', TV_TOKEN_SERVICE])
+    writeDesiredContainers(['alist', TV_TOKEN_SERVICE, CLEANER_SERVICE])
     return { action, message: '所有容器已启动' }
   }
   if (action === 'stop') {

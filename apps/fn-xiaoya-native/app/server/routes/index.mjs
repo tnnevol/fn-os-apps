@@ -15,6 +15,8 @@ import { describeFields, isConfigured, readConfig, writeConfig, writeFolderType,
 import {
   ALIST_ACTIONS,
   alistAction,
+  cleanerAction,
+  cleanerStatus,
   alistLogs,
   isTvConnectorRequired,
   readTvTokenSwitch,
@@ -782,6 +784,15 @@ export function registerRoutes(router) {
     requireAdmin(user)
     const { mode } = readCleanerConfig()
     return ok(await runCleaner(mode))
+  })
+
+  /** 115 清理伴随容器状态。 */
+  router.get('/api/cleaner/status', async () => ok(await cleanerStatus()))
+
+  /** 115 清理伴随容器启停。 */
+  router.post('/api/cleaner/action', async ({ user, body }) => {
+    requireAdmin(user)
+    return ok(await cleanerAction(String(body?.action ?? '')))
   })
 
   /* ── 元数据同步（对齐 xiaoya_db） ─────────────────── */

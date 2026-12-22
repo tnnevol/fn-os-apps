@@ -21,9 +21,12 @@
     fetchAlistImage,
     checkAlistImageUpdate,
     checkTvConnectorImageUpdate,
+    cleanerAction,
+    fetchCleanerStatus,
     tvConnectorAction,
     type AddressInfo,
-    type AlistImageCheck
+    type AlistImageCheck,
+    type CleanerStatus
   } from '@/api/xiaoya'
 
   defineOptions({ name: 'ServiceAlist' })
@@ -34,6 +37,9 @@
   const xiaoyaStore = useXiaoyaStore()
   const { alist: status, tv: tvStatus, compose } = storeToRefs(xiaoyaStore)
   const tvActing = ref(false)
+  /** 115 清理伴随容器 */
+  const cleaner = ref<CleanerStatus | null>(null)
+  const cleanerActing = ref(false)
   const tvImageCheck = ref<AlistImageCheck | null>(null)
   const checkingTvImage = ref(false)
   const composeActing = ref(false)
@@ -103,7 +109,7 @@
     try {
       const res = await composeAction(action)
       ElMessage.success(res.data.message)
-      await Promise.all([loadCompose(), load(), loadTv()])
+      await Promise.all([loadCompose(), load(), loadTv(), loadCleaner()])
     } finally {
       composeActing.value = false
     }
@@ -208,6 +214,28 @@
         }
   )
 
+  /** 读取 115 清理服务状态。 */
+  async function loadCleaner() {
+    try {
+      const res = await fetchCleanerStatus()
+      cleaner.value = res.data
+    } catch {
+      cleaner.value = null
+    }
+  }
+
+  /** 启停 115 清理服务。 */
+  async function actCleaner(action: 'start' | 'stop' | 'restart' | 'update') {
+    cleanerActing.value = true
+    try {
+      const res = await cleanerAction(action)
+      ElMessage.success(res.data.message)
+      await Promise.all([loadCleaner(), loadCompose()])
+    } finally {
+      cleanerActing.value = false
+    }
+  }
+
   onMounted(async () => {
     await load()
     // 地址用于拼面板链接；失败不影响其它功能，因此不阻断
@@ -218,6 +246,7 @@
       addresses.value = null
     }
     void loadTv()
+    void loadCleaner()
     void loadCompose()
     void checkImage()
     void checkTvImage()
@@ -327,6 +356,21 @@
       @stop="actTv('stop')"
       @restart="actTv('restart')"
       @update="actTv('update')"
+    />
+
+    <ContainerStatusCard
+      title="115 清理服务"
+      :status="cleaner"
+      :image="cleaner?.image"
+      show-refresh
+      show-start
+      show-stop
+      show-restart
+      :update-loading="cleanerActing"
+      @refresh="loadCleaner"
+      @start="actCleaner('start')"
+      @stop="actCleaner('stop')"
+      @restart="actCleaner('restart')"
     />
   </div>
 </template>
