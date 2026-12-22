@@ -34,7 +34,7 @@ export function writeStrmReplaceConfig(input = {}) {
     strmTo: typeof input.strmTo === 'string' ? input.strmTo.trim() : '',
   }
   if (value.strmFrom === '' || value.strmTo === '') {
-    throw new Error('请填写原前缀和替换前缀')
+    throw new Error('请填写原内容和替换内容')
   }
   mkdirSync(stateDir, { recursive: true })
   // 同目录临时文件 + rename，兼容旧版本留下的其它属主配置文件。

@@ -26,7 +26,7 @@
 
   async function save() {
     if (strmFrom.value.trim() === '' || strmTo.value.trim() === '') {
-      ElMessage.warning('请填写原前缀和替换前缀')
+      ElMessage.warning('请填写原内容和替换内容')
       return
     }
     saving.value = true
@@ -42,7 +42,7 @@
 
   async function startReplace() {
     if (strmFrom.value.trim() === '' || strmTo.value.trim() === '') {
-      ElMessage.warning('请填写原前缀和替换前缀')
+      ElMessage.warning('请填写原内容和替换内容')
       return
     }
     starting.value = true
@@ -66,14 +66,23 @@
   <GlassPanel title="STRM 批量替换">
     <p class="strm-replace__hint">
       独立于元数据同步配置。仅扫描本地元数据目录中的 .strm 文件：先按文件原始大小生成空
-      meta，再替换文件内容；不访问远端、不下载文件。
+      meta，再替换文件内容；strm
+      中匹配到的内容会全部替换，不仅限于开头前缀。不访问远端、不下载文件。
     </p>
     <ElForm label-width="100px" label-position="left" :disabled="loading">
-      <ElFormItem label="原前缀">
-        <ElInput v-model="strmFrom" placeholder="例如 http://xiaoya.host:5678/d" clearable />
+      <ElFormItem label="原内容">
+        <ElInput
+          v-model="strmFrom"
+          placeholder="要匹配的内容，例如 http://xiaoya.host:5678/d"
+          clearable
+        />
       </ElFormItem>
       <ElFormItem label="替换为">
-        <ElInput v-model="strmTo" placeholder="例如 http://192.168.0.19:5678/d" clearable />
+        <ElInput
+          v-model="strmTo"
+          placeholder="替换后的内容，例如 http://192.168.0.19:5678/d"
+          clearable
+        />
       </ElFormItem>
       <ElFormItem>
         <ElButton type="primary" :loading="saving" @click="save"> 保存配置 </ElButton>

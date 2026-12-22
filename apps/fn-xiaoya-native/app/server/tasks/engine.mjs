@@ -612,7 +612,7 @@ export function createTask(input) {
     if (resolveMediaDir() === null) throw badRequest('尚未选择元数据目录', '请先授权一个元数据目录')
     const strmFrom = typeof input.strmFrom === 'string' ? input.strmFrom.trim() : ''
     const strmTo = typeof input.strmTo === 'string' ? input.strmTo.trim() : ''
-    if (strmFrom === '' || strmTo === '') throw badRequest('请先填写 STRM 替换前缀', '原前缀和替换前缀都不能为空')
+    if (strmFrom === '' || strmTo === '') throw badRequest('请填写原内容和替换内容', 'strm 中匹配到的内容会全部替换，不能为空')
     const now = Date.now()
     const task = {
       id: randomUUID(),
@@ -809,7 +809,7 @@ async function runStrmReplaceTask(task) {
   const strmFrom = typeof task.strmFrom === 'string' && task.strmFrom !== '' ? task.strmFrom : saved.strmFrom
   const strmTo = typeof task.strmTo === 'string' && task.strmTo !== '' ? task.strmTo : saved.strmTo
   if (strmFrom === '' || strmTo === '') {
-    throw new Error('请先填写 STRM 批量替换的前缀')
+    throw new Error('请填写原内容和替换内容')
   }
   const base = join(root, 'xiaoya')
   const controller = new AbortController()

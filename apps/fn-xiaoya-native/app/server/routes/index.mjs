@@ -887,7 +887,7 @@ export function registerRoutes(router) {
 
   router.post('/api/metadata/tasks', async ({ user, body }) => {
     requireAdmin(user)
-    return ok(createTask({ type: body?.type, package: body?.package, dirs: body?.dirs }))
+    return ok(createTask({ type: body?.type, package: body?.package, dirs: body?.dirs, strmFrom: body?.strmFrom, strmTo: body?.strmTo }))
   })
 
   /** 清除任务记录；statuses 为空表示全部，只清已结束任务。 */
