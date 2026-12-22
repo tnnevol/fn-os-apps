@@ -863,6 +863,16 @@ test('compose：TV Token 连接器与小雅同项目启停', async () => {
   assert.match(yaml, /LANG=zh_CN.UTF-8/)
   assert.match(yaml, /depends_on:\n {6}- alist/)
 
+  // Emby 端口开关必须反映到 compose，且不污染后续测试
+  store.writeSwitches({ embyPorts: true })
+  manager.writeCompose('xiaoyaliu/alist:latest')
+  const embyYaml = readFileSync(join(paths.composeDir, 'docker-compose.yaml'), 'utf8')
+  assert.match(embyYaml, /"2345:2345"/)
+  assert.match(embyYaml, /"2346:2346"/)
+  assert.match(embyYaml, /"2347:2347"/)
+  store.writeSwitches({ embyPorts: false })
+  manager.writeCompose('xiaoyaliu/alist:latest')
+
   const tvStatus = await manager.tvConnectorStatus()
   assert.equal(typeof tvStatus.running, 'boolean')
 

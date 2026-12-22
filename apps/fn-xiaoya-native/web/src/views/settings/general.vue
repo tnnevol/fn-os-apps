@@ -62,6 +62,7 @@
     if (configRes.data) {
       config.value = configRes.data.data
       proxy.value = configRes.data.data.values.proxy ?? ''
+      embyPorts.value = configRes.data.data.switches.embyPorts === true
     }
     if (healthRes.data) health.value = healthRes.data.data
     if (pathsRes.data) paths.value = pathsRes.data.data
@@ -72,8 +73,9 @@
   async function saveEmbyPorts(value: boolean | string | number) {
     savingEmby.value = true
     try {
-      await saveConfig({ switches: { embyPorts: Boolean(value) } })
-      ElMessage.success('已保存，重启小雅服务后生效')
+      const res = await saveConfig({ switches: { embyPorts: Boolean(value) } })
+      ElMessage.success(res.data.restart?.message || '已保存，重启小雅服务后生效')
+      await load()
     } catch {
       // 失败回滚开关，避免界面与真实配置不一致
       embyPorts.value = !embyPorts.value

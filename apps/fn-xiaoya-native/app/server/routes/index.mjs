@@ -342,7 +342,7 @@ export function registerRoutes(router) {
    */
   async function restartIfNeeded(values, switches) {
     const RESTART_KEYS = ['guestPassword', 'recyclePassword']
-    const RESTART_SWITCHES = ['forceLogin', 'noSign', 'ali2115']
+    const RESTART_SWITCHES = ['forceLogin', 'noSign', 'ali2115', 'embyPorts']
     const needsValue = values !== undefined && RESTART_KEYS.some(key => values[key] !== undefined)
     const needsSwitch = switches !== undefined && RESTART_SWITCHES.some(key => switches[key] !== undefined)
     if (!needsValue && !needsSwitch) return { needed: false, restarted: false, message: '' }
