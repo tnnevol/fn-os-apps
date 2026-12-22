@@ -32,6 +32,8 @@
       showStop?: boolean
       showRestart?: boolean
       showUpdate?: boolean
+      /** 当前卡片正在执行的按钮；loading 只落在该按钮上 */
+      actionLoading?: 'start' | 'stop' | 'restart' | 'update' | null
       openEntries?: OpenEntry[]
       openHint?: string
       updateAvailable?: boolean
@@ -50,6 +52,7 @@
       showStop: true,
       showRestart: true,
       showUpdate: false,
+      actionLoading: null,
       openEntries: () => [],
       openHint: '',
       updateAvailable: false,
@@ -112,7 +115,10 @@
         v-if="showStart"
         size="small"
         type="primary"
-        :disabled="startDisabled || status?.running"
+        :loading="actionLoading === 'start'"
+        :disabled="
+          actionLoading === null ? startDisabled || status?.running : actionLoading !== 'start'
+        "
         @click="emit('start')"
       >
         启动
@@ -123,7 +129,14 @@
         :disabled="!stopDisabled"
       >
         <span>
-          <ElButton size="small" :disabled="stopDisabled || !status?.running" @click="emit('stop')">
+          <ElButton
+            size="small"
+            :loading="actionLoading === 'stop'"
+            :disabled="
+              actionLoading === null ? stopDisabled || !status?.running : actionLoading !== 'stop'
+            "
+            @click="emit('stop')"
+          >
             停止
           </ElButton>
         </span>
@@ -148,7 +161,10 @@
       <ElButton
         v-if="showRestart"
         size="small"
-        :disabled="restartDisabled || !status?.exists"
+        :loading="actionLoading === 'restart'"
+        :disabled="
+          actionLoading === null ? restartDisabled || !status?.exists : actionLoading !== 'restart'
+        "
         @click="emit('restart')"
       >
         重启
@@ -157,8 +173,8 @@
         <span>
           <ElButton
             size="small"
-            :loading="updateLoading"
-            :disabled="!updateAvailable"
+            :loading="actionLoading === 'update' || updateLoading"
+            :disabled="actionLoading === null ? !updateAvailable : actionLoading !== 'update'"
             @click="emit('update')"
           >
             更新

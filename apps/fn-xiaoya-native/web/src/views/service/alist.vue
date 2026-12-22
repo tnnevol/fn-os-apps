@@ -37,12 +37,14 @@
   const xiaoyaStore = useXiaoyaStore()
   const { alist: status, tv: tvStatus, compose } = storeToRefs(xiaoyaStore)
   const tvActing = ref(false)
+  const tvActingAction = ref<'start' | 'stop' | 'restart' | 'update' | ''>('')
   /** 115 清理伴随容器 */
   const cleaner = ref<CleanerStatus | null>(null)
   const cleanerActing = ref(false)
+  const cleanerActionLoading = ref<'start' | 'stop' | 'restart' | 'update' | ''>('')
   const tvImageCheck = ref<AlistImageCheck | null>(null)
   const checkingTvImage = ref(false)
-  const composeActing = ref(false)
+  const composeActionLoading = ref<'start' | 'stop' | 'clear' | ''>('')
   /** 地址信息：用于拼小雅面板的直达链接 */
   const addresses = ref<AddressInfo | null>(null)
   /**
@@ -86,6 +88,7 @@
   const imageCheck = ref<AlistImageCheck | null>(null)
   const checkingImage = ref(false)
   const acting = ref(false)
+  const actingAction = ref<'start' | 'stop' | 'restart' | 'update' | ''>('')
 
   /** 读取整套 compose 的容器列表。 */
   async function loadCompose() {
@@ -105,13 +108,13 @@
         return
       }
     }
-    composeActing.value = true
+    composeActionLoading.value = action
     try {
       const res = await composeAction(action)
       ElMessage.success(res.data.message)
       await Promise.all([loadCompose(), load(), loadTv(), loadCleaner()])
     } finally {
-      composeActing.value = false
+      composeActionLoading.value = ''
     }
   }
 
@@ -171,6 +174,7 @@
   /** TV 连接器启停。 */
   async function actTv(action: 'start' | 'stop' | 'restart' | 'update') {
     tvActing.value = true
+    tvActingAction.value = action
     try {
       const res = await tvConnectorAction(action)
       ElMessage.success(res.data.message)
@@ -178,10 +182,12 @@
       if (action === 'update') await checkTvImage()
     } finally {
       tvActing.value = false
+      tvActingAction.value = ''
     }
   }
   async function act(action: 'start' | 'stop' | 'restart' | 'update') {
     acting.value = true
+    actingAction.value = action
     try {
       const res = await alistAction(action)
       ElMessage.success(res.data.message)
@@ -190,6 +196,7 @@
       if (action === 'update') await checkImage()
     } finally {
       acting.value = false
+      actingAction.value = ''
     }
   }
 
@@ -227,12 +234,14 @@
   /** 启停 115 清理服务。 */
   async function actCleaner(action: 'start' | 'stop' | 'restart' | 'update') {
     cleanerActing.value = true
+    cleanerActionLoading.value = action
     try {
       const res = await cleanerAction(action)
       ElMessage.success(res.data.message)
       await Promise.all([loadCleaner(), loadCompose()])
     } finally {
       cleanerActing.value = false
+      cleanerActionLoading.value = ''
     }
   }
 
@@ -269,7 +278,9 @@
   <div class="alist">
     <GlassPanel title="Compose 容器">
       <template #header>
-        <ElButton size="small" :loading="composeActing" @click="loadCompose"> 刷新 </ElButton>
+        <ElButton size="small" :disabled="composeActionLoading !== ''" @click="loadCompose">
+          刷新
+        </ElButton>
       </template>
 
       <div class="alist__compose">
@@ -297,16 +308,24 @@
         <ElButton
           size="small"
           type="primary"
-          :loading="composeActing"
-          :disabled="!compose || (compose.running === compose.total && compose.total > 0)"
+          :loading="composeActionLoading === 'start'"
+          :disabled="
+            composeActionLoading === null
+              ? !compose || (compose.running === compose.total && compose.total > 0)
+              : composeActionLoading !== 'start'
+          "
           @click="actCompose('start')"
         >
           启动全部
         </ElButton>
         <ElButton
           size="small"
-          :loading="composeActing"
-          :disabled="!compose || compose.running === 0"
+          :loading="composeActionLoading === 'stop'"
+          :disabled="
+            composeActionLoading === null
+              ? !compose || compose.running === 0
+              : composeActionLoading !== 'stop'
+          "
           @click="actCompose('stop')"
         >
           停止全部
@@ -315,8 +334,12 @@
           size="small"
           type="danger"
           plain
-          :loading="composeActing"
-          :disabled="!compose || compose.total === 0"
+          :loading="composeActionLoading === 'clear'"
+          :disabled="
+            composeActionLoading === null
+              ? !compose || compose.total === 0
+              : composeActionLoading !== 'clear'
+          "
           @click="actCompose('clear')"
         >
           清除全部
@@ -337,7 +360,8 @@
       :open-hint="openHint"
       :update-available="updateAvailable"
       :update-hint="updateHint"
-      :update-loading="acting || checkingImage"
+      :update-loading="checkingImage"
+      :action-loading="actingAction || null"
       @refresh="load"
       @start="act('start')"
       @stop="act('stop')"
@@ -359,7 +383,8 @@
       stop-disabled-hint="TV Token 依赖连接器刷新，不能单独停止"
       :update-available="tvUpdateAvailable"
       :update-hint="tvUpdateHint"
-      :update-loading="tvActing || checkingTvImage"
+      :update-loading="checkingTvImage"
+      :action-loading="tvActingAction || null"
       @refresh="loadTv"
       @start="actTv('start')"
       @stop="actTv('stop')"
@@ -375,7 +400,7 @@
       show-start
       show-stop
       show-restart
-      :update-loading="cleanerActing"
+      :action-loading="cleanerActionLoading || null"
       @refresh="loadCleaner"
       @start="actCleaner('start')"
       @stop="actCleaner('stop')"
