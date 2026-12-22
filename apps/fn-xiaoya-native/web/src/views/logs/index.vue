@@ -370,7 +370,7 @@
           <ElCheckbox v-model="wrap" size="small"> 自动换行 </ElCheckbox>
           <span class="app-log__auto-scroll">
             <ElSwitch v-model="autoScroll" size="small" />
-            {{ autoScroll ? '开启日志触底' : '关闭日志触底' }}
+            {{ autoScroll ? '自动触底' : '关闭自动触底' }}
           </span>
         </div>
         <span class="app-log__meta">
