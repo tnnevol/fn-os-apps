@@ -75,14 +75,8 @@
     return list
   })
 
-  /** 下拉旁的一句说明：告诉用户「打开」实际会跳到哪里。 */
-  const openHint = computed(() => {
-    if (!status.value?.running) return '容器未运行，启动后可打开'
-    if ((addresses.value?.dockerAddress ?? '') === '') {
-      return '经统一网关访问；可在「常规设置」补对外地址后直连'
-    }
-    return '优先走网关；下拉可选直连地址'
-  })
+  /** 打开入口的说明文字：不再展示网关/直连提示。 */
+  const openHint = computed(() => '')
 
   /** 下拉选择某个入口。 */
   function openEntry(key: string) {
