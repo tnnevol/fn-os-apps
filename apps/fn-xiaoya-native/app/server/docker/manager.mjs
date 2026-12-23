@@ -1289,6 +1289,8 @@ function updateComposeProgress(chunk) {
   if (lines.length > 0) {
     composeOperation.logs = [...(composeOperation.logs ?? []), ...lines].slice(-120)
     composeOperation.detail = lines[lines.length - 1].slice(0, 300)
+    // Compose 输出统一进入应用日志，卡片本身不再展示原始日志。
+    appendAppLog(lines.join(' | '), 'compose')
   }
   if (/Pulling|Downloading|Extracting|Pull complete|Waiting/i.test(text)) {
     composeOperation.stage = 'pulling'
@@ -1337,6 +1339,7 @@ export async function composeAction(action) {
     stop: '正在停止所有容器',
     clear: '正在清除所有容器',
   }
+  appendAppLog(`Compose ${action} 开始`, 'compose')
   setComposeOperation({
     status: 'running',
     action,
@@ -1351,6 +1354,7 @@ export async function composeAction(action) {
   void (async () => {
     try {
       const result = await composeActionInner(action)
+      appendAppLog(`Compose ${action} 完成：${result.message}`, 'compose')
       setComposeOperation({
         ...composeOperation,
         status: 'succeeded',

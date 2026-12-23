@@ -457,9 +457,6 @@
         <p v-if="composeOperation.detail" class="alist__compose-detail">
           {{ composeOperation.detail }}
         </p>
-        <pre v-if="composeOperation.logs?.length" class="alist__compose-log">{{
-          composeOperation.logs.slice(-5).join('\n')
-        }}</pre>
       </div>
     </GlassPanel>
     <ContainerStatusCard
