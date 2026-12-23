@@ -220,11 +220,20 @@ export function alistAction(action: 'start' | 'stop' | 'restart' | 'update') {
 }
 
 /** compose 项目整体状态。 */
+export interface ComposeOperation {
+  status: 'idle' | 'running' | 'succeeded' | 'failed'
+  action: string
+  message: string
+  startedAt: number | null
+  finishedAt: number | null
+}
+
 export interface ComposeStatus {
   project: string
   containers: Array<{ name: string; state: string; status: string; running: boolean }>
   total: number
   running: number
+  operation?: ComposeOperation
 }
 
 export function fetchComposeStatus() {

@@ -23,6 +23,7 @@
     checkTvConnectorImageUpdate,
     cleanerAction,
     fetchCleanerStatus,
+    fetchComposeStatus,
     fetchStrmProxy,
     strmProxyAction,
     tvConnectorAction,
@@ -116,8 +117,22 @@
     composeActionLoading.value = action
     try {
       const res = await composeAction(action)
-      ElMessage.success(res.data.message)
+      ElMessage.info(res.data.message)
+      // 后台 compose 可能持续数十秒，轮询状态而不是挂住一个长请求。
+      for (let i = 0; i < 240; i += 1) {
+        const state = await fetchComposeStatus()
+        const operation = state.data.operation
+        if (operation?.status === 'failed') throw new Error(operation.message || 'Compose 操作失败')
+        if (operation?.status === 'succeeded') {
+          ElMessage.success(operation.message)
+          break
+        }
+        if (i === 239) throw new Error('Compose 操作超时')
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+      }
       await Promise.all([loadCompose(), load(), loadTv(), loadCleaner()])
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : String(error))
     } finally {
       composeActionLoading.value = ''
     }

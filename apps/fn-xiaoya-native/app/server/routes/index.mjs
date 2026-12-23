@@ -29,6 +29,7 @@ import {
   readAlistImage,
   checkTvConnectorImageUpdate,
   composeAction,
+  composeOperationState,
   composeStatus,
   tvTokenUrlFor,
   writeAlistImage,
@@ -505,7 +506,7 @@ export function registerRoutes(router) {
   })
 
   /** compose 全部容器状态。 */
-  router.get('/api/compose/status', async () => ok(await composeStatus()))
+  router.get('/api/compose/status', async () => ok({ ...(await composeStatus()), operation: composeOperationState() }))
 
   /** 整组启停/清除；清除只删容器，不动数据目录。 */
   router.post('/api/compose/action', async ({ user, body }) => {

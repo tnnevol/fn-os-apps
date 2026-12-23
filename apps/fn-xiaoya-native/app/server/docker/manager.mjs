@@ -1256,20 +1256,72 @@ export async function composeStatus() {
   }
 }
 
+/** 最近一次整组 Compose 操作，供前端轮询，避免长请求被网关超时截断。 */
+let composeOperation = {
+  status: 'idle',
+  action: '',
+  message: '',
+  startedAt: null,
+  finishedAt: null,
+}
+
+/** 当前 Compose 操作状态。 */
+export function composeOperationState() {
+  return { ...composeOperation }
+}
+
 /**
  * 整组 compose 操作。
  *
+ * 请求只负责提交后台操作，立即返回；容器创建/清理可能持续几十秒到
+ * 数分钟，不能把长请求挂在网关连接上（否则网关会先报网络异常）。
+ *
  * @param {'start'|'stop'|'clear'} action 启动全部、停止全部、清除全部
- * @returns {Promise<{action: string, message: string}>} 操作结果
+ * @returns {Promise<{action: string, accepted: boolean, message: string}>} 提交结果
  */
 export async function composeAction(action) {
-  try {
-    return await composeActionInner(action)
+  if (!['start', 'stop', 'clear'].includes(action)) {
+    throw badRequest(`不支持的操作：${action}`, '仅支持启动全部、停止全部、清除全部')
   }
-  catch (error) {
-    appendAppLog(`Compose ${action} 失败：${error instanceof Error ? error.message : String(error)}`, 'compose')
-    throw error
+  if (composeOperation.status === 'running') {
+    throw conflict('已有 Compose 操作正在进行', '请等待当前操作结束')
   }
+  const messages = {
+    start: '正在启动所有容器',
+    stop: '正在停止所有容器',
+    clear: '正在清除所有容器',
+  }
+  composeOperation = {
+    status: 'running',
+    action,
+    message: messages[action],
+    startedAt: Date.now(),
+    finishedAt: null,
+  }
+  void (async () => {
+    try {
+      const result = await composeActionInner(action)
+      composeOperation = {
+        status: 'succeeded',
+        action,
+        message: result.message,
+        startedAt: composeOperation.startedAt,
+        finishedAt: Date.now(),
+      }
+    }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      composeOperation = {
+        status: 'failed',
+        action,
+        message,
+        startedAt: composeOperation.startedAt,
+        finishedAt: Date.now(),
+      }
+      appendAppLog(`Compose ${action} 失败：${message}`, 'compose')
+    }
+  })()
+  return { action, accepted: true, message: messages[action] }
 }
 
 async function composeActionInner(action) {
