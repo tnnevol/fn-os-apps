@@ -818,6 +818,19 @@ async function runStrmReplaceTask(task) {
   patch(task, { status: 'running', stage: 'replacing', startedAt: Date.now(), message: '开始扫描本地 strm' })
   log(task, '开始扫描本地 strm 文件')
   let lastProgress = 0
+  // 批量写日志：逐文件同步 append + chmod 会让大目录任务产生巨量 I/O。
+  let pendingTaskLogs = []
+  let pendingAppLogs = []
+  function flushFileLogs() {
+    if (pendingTaskLogs.length > 0) {
+      log(task, pendingTaskLogs.join('\n'))
+      pendingTaskLogs = []
+    }
+    if (pendingAppLogs.length > 0) {
+      appendAppLog(`STRM 文件记录：${pendingAppLogs.join('；')}`, 'strm')
+      pendingAppLogs = []
+    }
+  }
   const result = await replaceLocalStrmFiles(base, strmFrom, strmTo, (progress) => {
     if (Date.now() - lastProgress < 300 && progress.done < progress.total) return
     lastProgress = Date.now()
@@ -831,14 +844,16 @@ async function runStrmReplaceTask(task) {
     })
   }, controller.signal, (file) => {
     if (!file.ok) {
-      log(task, `替换失败：${file.file}（${file.reason ?? '未知错误'}）`)
-      appendAppLog(`STRM 替换失败：${file.file}（${file.reason ?? '未知错误'}）`, 'strm')
+      pendingTaskLogs.push(`替换失败：${file.file}（${file.reason ?? '未知错误'}）`)
+      pendingAppLogs.push(`失败：${file.file}（${file.reason ?? '未知错误'}）`)
     }
     else if (file.changed === true) {
-      log(task, `已替换：${file.file}`)
-      appendAppLog(`STRM 已替换：${file.file}`, 'strm')
+      pendingTaskLogs.push(`已替换：${file.file}`)
+      pendingAppLogs.push(`已替换：${file.file}`)
     }
+    if (pendingTaskLogs.length >= 20) flushFileLogs()
   })
+  flushFileLogs()
   if (controller.signal.aborted) throw new CancelledError()
   log(task, `STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个`)
   appendAppLog(`STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个`, 'strm')
