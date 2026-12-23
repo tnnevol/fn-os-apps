@@ -1,0 +1,50 @@
+name: Warm fnpack cache
+
+# 手动预热 fnpack 缓存，让后续 `build-common-fn.yml` 直接命中、不再下载。
+#
+# 为什么需要单独一个：`build-common-fn.yml` 自己已经能「未命中就下载并写回缓存」，
+# 正常发版时不用跑这个。它的用途是**提前**把某个版本灌进缓存——比如刚升级
+# `FNPACK_VERSION` 之后，先跑一次预热，避免下一次正式构建承担下载时间。
+#
+# 证书不在这里处理：fnpack 的开发者证书属于私钥，不能进 cache（本仓库是公开仓库），
+# 只能由使用它的 job 从 GitHub Secrets 现场导入。详见 docs/build/fnpack.md。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'fnpack 版本（如 1.2.1、1.3.3）'
+        required: true
+        default: '1.3.3'
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    name: Warm fnpack ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # 命中说明该版本已在缓存里，本次什么都不用做。
+      - name: Restore fnpack
+        id: fnpack-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/fnpack-bin/fnpack
+          key: fnpack-${{ runner.os }}-amd64-${{ inputs.version }}
+
+      - name: Download fnpack
+        if: steps.fnpack-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/fnpack-bin
+          curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-${{ inputs.version }}-linux-amd64" \
+            -o ~/.cache/fnpack-bin/fnpack
+          chmod +x ~/.cache/fnpack-bin/fnpack
+
+      # 缓存由 actions/cache 在 job 结束时写回；这里确认二进制真的可用，
+      # 避免把损坏的下载结果存进缓存。
+      - name: Verify
+        run: |
+          ~/.cache/fnpack-bin/fnpack --help >/dev/null
+          echo "fnpack ${{ inputs.version }} 已就绪（缓存 key: fnpack-${{ runner.os }}-amd64-${{ inputs.version }}）"

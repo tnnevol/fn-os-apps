@@ -59,6 +59,8 @@ jobs:
       matrix:
         app: ${{ fromJson(needs.discover.outputs.matrix) }}
     env:
+      # fnpack 版本集中在这里：缓存 key 与下载 URL 都读它，改一处即可整体切换。
+      FNPACK_VERSION: '1.3.3'
       RELEASE_TAG: ${{ inputs.release_tag }}
       RELEASE_ID: ${{ inputs.release_id }}
       REPOSITORY: ${{ github.repository }}
@@ -80,12 +82,42 @@ jobs:
       - name: Install repository task dependencies
         run: pnpm install --filter @tnnevol/fn-os-apps-cli --frozen-lockfile
 
-      - name: Install fnpack
+      # fnpack 只下载一次：命中缓存就跳过下载，未命中才拉取并写回缓存。
+      # 缓存的 key 带版本号，升级 fnpack 时改 `FNPACK_VERSION` 即可让旧缓存自然失效。
+      - name: Restore fnpack
+        id: fnpack-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/fnpack-bin/fnpack
+          key: fnpack-${{ runner.os }}-amd64-${{ env.FNPACK_VERSION }}
+
+      - name: Download fnpack
+        if: steps.fnpack-cache.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL https://static2.fnnas.com/fnpack/fnpack-1.2.1-linux-amd64 -o fnpack
-          chmod +x fnpack
-          sudo mv fnpack /usr/local/bin/fnpack
+          mkdir -p ~/.cache/fnpack-bin
+          curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VERSION}-linux-amd64" \
+            -o ~/.cache/fnpack-bin/fnpack
+          chmod +x ~/.cache/fnpack-bin/fnpack
+
+      # 每次 runner 都是新环境，`/usr/local/bin` 必须重新链接；这是本地文件操作，微秒级。
+      - name: Expose fnpack
+        run: |
+          chmod +x ~/.cache/fnpack-bin/fnpack
+          sudo ln -sf ~/.cache/fnpack-bin/fnpack /usr/local/bin/fnpack
           fnpack --help
+
+      # 1.3.x 起 fnpack 要求包签名。证书来自 GitHub Secrets，每个 job 现场导入——
+      # 不能进 cache：本仓库是公开仓库，私钥入 cache 等同公开泄露，且 cache 不可撤销。
+      - name: Import developer certificate
+        env:
+          FNPACK_KEY: ${{ secrets.FNPACK_DEVELOPER_KEY }}
+          FNPACK_CERT: ${{ secrets.FNPACK_DEVELOPER_CERT }}
+        run: |
+          printf '%s' "$FNPACK_KEY" > "$RUNNER_TEMP/developer.key"
+          printf '%s' "$FNPACK_CERT" > "$RUNNER_TEMP/developer.crt"
+          fnpack cert import -key "$RUNNER_TEMP/developer.key" -crt "$RUNNER_TEMP/developer.crt"
+          rm -f "$RUNNER_TEMP/developer.key" "$RUNNER_TEMP/developer.crt"
+          fnpack cert status
 
       - name: Build FPK
         run: pnpm exec fn-apps-cli build --fpk --app "${{ matrix.app }}"
