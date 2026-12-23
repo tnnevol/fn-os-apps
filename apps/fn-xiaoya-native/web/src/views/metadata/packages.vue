@@ -297,17 +297,6 @@
               继续下载解压
             </ElButton>
             <ElButton
-              v-else-if="row.downloaded && !row.extracted"
-              size="small"
-              type="primary"
-              :disabled="isPackageBusy(asPackage(row))"
-              :loading="submitting === `${row.name}:extract`"
-              title="解压已下载的压缩包"
-              @click="submit(asPackage(row), 'extract')"
-            >
-              解压
-            </ElButton>
-            <ElButton
               v-else
               size="small"
               type="primary"
