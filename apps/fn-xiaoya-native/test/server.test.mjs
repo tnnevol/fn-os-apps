@@ -1056,7 +1056,11 @@ test('STRM 直链代理：跟随内部 302 后把 CDN 302 交给播放器', asyn
   })
   await new Promise(resolve => first.listen(0, '127.0.0.1', resolve))
   const firstPort = first.address().port
-  const proxy = createStrmProxyServer({ upstream: `http://127.0.0.1:${firstPort}`, logger: () => undefined })
+  const proxy = createStrmProxyServer({
+    upstream: `http://127.0.0.1:${firstPort}`,
+    logger: () => undefined,
+    resolveInternal: async () => 'https://cdn.example/final.mp4?token=ok',
+  })
   await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
   const response = await fetch(`http://127.0.0.1:${proxy.address().port}/d/movie.mp4`, { redirect: 'manual' })
   assert.equal(response.status, 302)

@@ -13,6 +13,8 @@
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
 import { appendAppLog } from '../logs/app-log.mjs'
 import { readStrmProxyConfig } from '../config/strm-proxy.mjs'
+import { alistContainer } from '../paths.mjs'
+import { runDockerRaw } from '../docker/manager.mjs'
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -96,15 +98,53 @@ function forwardResponse(upstreamRes, res) {
   upstreamRes.pipe(res)
 }
 
+/** 从容器内执行命令的输出里取 Location（小雅内部 302 服务只在容器内可达）。 */
+function parseLocation(text) {
+  const matches = [...String(text).matchAll(/^Location:\s*(\S+)\s*$/gim)]
+  return matches.length > 0 ? matches[matches.length - 1][1] : ''
+}
+
+/**
+ * 在 xiaoya 容器内部请求内部 302 服务，返回最终 Location。
+ *
+ * 小雅把 /d 重定向到 172.20.0.x:45678，该端口只在容器网络命名空间内可用；
+ * 宿主机上的 Node 进程无法直接访问，因此用 docker exec 在容器内取 302。
+ */
+async function resolveInternalViaContainer(location, logger) {
+  const target = new URL(location)
+  target.hostname = '127.0.0.1'
+  target.protocol = 'http:'
+  const url = target.toString()
+  const attempts = [
+    ['wget', '--server-response', '--spider', '--timeout=20', '--tries=1', url],
+    ['curl', '-sS', '-D', '-', '-o', '/dev/null', '--max-time', '20', url],
+  ]
+  for (const command of attempts) {
+    try {
+      const result = await runDockerRaw(['exec', alistContainer, ...command])
+      const found = parseLocation(`${result.stdout}\n${result.stderr}`)
+      if (found !== '') {
+        logger(`容器内解析内部跳转：${target.host} -> ${found.slice(0, 180)}`)
+        return found
+      }
+    }
+    catch (error) {
+      logger(`容器内解析失败(${command[0]})：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return ''
+}
+
 /**
  * 创建代理服务器（可注入上游，便于测试）。
  *
- * @param {{upstream?: string, logger?: (message: string) => void}} [options]
+ * @param {{upstream?: string, logger?: (message: string) => void, resolveInternal?: (location: URL, logger: (message: string) => void) => Promise<string>}} [options]
  * @returns {import('node:http').Server}
  */
 export function createStrmProxyServer(options = {}) {
   const upstreamBase = options.upstream ?? defaultUpstream()
   const logger = options.logger ?? log
+  const resolveInternal = options.resolveInternal ?? resolveInternalViaContainer
 
   return createHttpServer(async (req, res) => {
     let url
@@ -151,6 +191,7 @@ export function createStrmProxyServer(options = {}) {
 
     let target = new URL(`${upstreamBase}${url.pathname}${preservedSearch}`)
     try {
+      // eslint-disable-next-line no-unreachable-loop -- 每个分支都会 return/continue，保留 hop 上限防循环
       for (let hop = 0; hop <= 3; hop += 1) {
         const upstreamHeaders = { ...headers, host: target.host }
         const upstreamRes = await requestUpstream(target, req.method ?? 'GET', upstreamHeaders)
@@ -162,8 +203,13 @@ export function createStrmProxyServer(options = {}) {
           if (isPrivateHost(next.hostname) && next.host !== target.host) {
             logger(`跟随内部跳转：${target.host} -> ${next.host}${next.pathname}`)
             upstreamRes.resume()
-            target = next
-            continue
+            const resolved = await resolveInternal(next, logger)
+            if (resolved !== '') {
+              res.writeHead(302, { Location: resolved })
+              res.end()
+              return
+            }
+            throw new Error('无法从 xiaoya 容器内解析内部 302')
           }
         }
         forwardResponse(upstreamRes, res)
