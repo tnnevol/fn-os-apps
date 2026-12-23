@@ -111,13 +111,12 @@ function parseLocation(text) {
  * 宿主机上的 Node 进程无法直接访问，因此用 docker exec 在容器内取 302。
  */
 async function resolveInternalViaContainer(location, logger) {
+  // 保留容器自身 IP（如 172.20.0.3:45678）；该端口不一定绑定 127.0.0.1。
   const target = new URL(location)
-  target.hostname = '127.0.0.1'
-  target.protocol = 'http:'
   const url = target.toString()
   const attempts = [
-    ['wget', '--server-response', '--spider', '--max-redirect=0', '--timeout=20', '--tries=1', url],
     ['curl', '-sS', '-D', '-', '-o', '/dev/null', '--max-time', '20', url],
+    ['wget', '--server-response', '--spider', '--timeout=20', '--tries=1', url],
   ]
   for (const command of attempts) {
     try {
