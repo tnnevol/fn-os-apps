@@ -45,6 +45,17 @@ export function isPrivateHost(hostname) {
   return false
 }
 
+/** 只保留小雅签名参数，丢弃播放器追加的 t/u/s 等参数。 */
+export function forwardSearch(search) {
+  const params = new URLSearchParams(search)
+  const kept = new URLSearchParams()
+  for (const [key, value] of params) {
+    if (key.toLowerCase() === 'sign') kept.append(key, value)
+  }
+  const text = kept.toString()
+  return text === '' ? '' : `?${text}`
+}
+
 function copyHeaders(source) {
   const out = {}
   for (const [key, value] of Object.entries(source ?? {})) {
@@ -131,9 +142,14 @@ export function createStrmProxyServer(options = {}) {
       const value = req.headers[key]
       if (value !== undefined) headers[key] = value
     }
-    if (url.search !== '') logger(`丢弃播放器参数并转发：${url.pathname}${url.search}`)
+    const preservedSearch = forwardSearch(url.search)
+    if (url.search !== '') {
+      logger(preservedSearch === ''
+        ? `丢弃播放器参数并转发：${url.pathname}${url.search}`
+        : `保留签名参数并转发：${url.pathname}${preservedSearch}`)
+    }
 
-    let target = new URL(`${upstreamBase}${url.pathname}`)
+    let target = new URL(`${upstreamBase}${url.pathname}${preservedSearch}`)
     try {
       for (let hop = 0; hop <= 3; hop += 1) {
         const upstreamHeaders = { ...headers, host: target.host }
