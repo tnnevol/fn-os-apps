@@ -12,7 +12,7 @@
  */
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
 import { appendAppLog } from '../logs/app-log.mjs'
-import { readStrmProxyConfig } from '../config/strm-proxy.mjs'
+import { parseListen, readStrmProxyConfig } from '../config/strm-proxy.mjs'
 import { alistContainer } from '../paths.mjs'
 import { runDockerRaw } from '../docker/manager.mjs'
 
@@ -237,12 +237,13 @@ let currentConfig = null
 /** 当前代理状态，供设置页展示。 */
 export function strmProxyInfo() {
   const config = currentConfig ?? readStrmProxyConfig()
-  const displayHost = config.host === '0.0.0.0' ? '127.0.0.1' : config.host
+  const { host, port } = parseListen(config.listen)
+  const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host
   return {
     ...config,
     running: currentServer !== null,
-    url: `http://${displayHost}:${config.port}/d`,
-    upstream: `http://${config.upstreamHost}:${config.upstreamPort}`,
+    url: `http://${displayHost}:${port}/d`,
+    upstream: defaultUpstream(),
   }
 }
 
@@ -251,17 +252,13 @@ export function strmProxyInfo() {
  *
  * 配置变更时会先关闭旧监听再绑定新 host/port；返回实际监听信息。
  *
- * @param {{host?: string, port?: number, upstream?: string, logger?: (message: string) => void}} [options]
+ * @param {{listen?: string, upstream?: string, logger?: (message: string) => void}} [options]
  * @returns {Promise<ReturnType<typeof strmProxyInfo>>}
  */
 export async function startStrmProxy(options = {}) {
   const saved = readStrmProxyConfig()
-  const config = {
-    host: options.host ?? saved.host,
-    port: Number(options.port ?? saved.port),
-    upstreamHost: options.upstreamHost ?? saved.upstreamHost,
-    upstreamPort: Number(options.upstreamPort ?? saved.upstreamPort),
-  }
+  const config = { listen: options.listen ?? saved.listen }
+  const { host, port } = parseListen(config.listen)
   const logger = options.logger ?? log
   if (currentServer !== null) {
     const previous = currentServer
@@ -270,7 +267,7 @@ export async function startStrmProxy(options = {}) {
   }
   const server = createStrmProxyServer({
     ...options,
-    upstream: options.upstream ?? `http://${config.upstreamHost}:${config.upstreamPort}`,
+    upstream: options.upstream ?? defaultUpstream(),
   })
   await new Promise((resolve, reject) => {
     function onError(error) {
@@ -283,11 +280,11 @@ export async function startStrmProxy(options = {}) {
     }
     server.once('error', onError)
     server.once('listening', onListening)
-    server.listen(config.port, config.host)
+    server.listen(port, host)
   })
   currentServer = server
   currentConfig = config
-  logger(`STRM 代理已启动：http://${config.host}:${config.port}/d`)
+  logger(`STRM 代理已启动：http://${host}:${port}/d`)
   return strmProxyInfo()
 }
 

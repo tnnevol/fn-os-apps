@@ -51,10 +51,7 @@
   const config = ref<ConfigState>({ values: {}, secrets: {}, switches: {} })
   const paths = ref<PathsEnvelope['data'] | null>(null)
   /** STRM 播放代理：默认只监听回环地址 */
-  const strmProxyHost = ref('127.0.0.1')
-  const strmProxyPort = ref(5679)
-  const strmProxyUpstreamHost = ref('127.0.0.1')
-  const strmProxyUpstreamPort = ref(5678)
+  const strmProxyListen = ref('127.0.0.1:5679')
   const strmProxyUrl = ref('')
   const savingStrmProxy = ref(false)
 
@@ -80,10 +77,7 @@
     if (pathsRes.data) paths.value = pathsRes.data.data
     if (logRetentionRes.data) logRetention.value = logRetentionRes.data.data.days
     if (strmProxyRes.data) {
-      strmProxyHost.value = strmProxyRes.data.data.config.host
-      strmProxyPort.value = strmProxyRes.data.data.config.port
-      strmProxyUpstreamHost.value = strmProxyRes.data.data.config.upstreamHost
-      strmProxyUpstreamPort.value = strmProxyRes.data.data.config.upstreamPort
+      strmProxyListen.value = strmProxyRes.data.data.config.listen
       strmProxyUrl.value = strmProxyRes.data.data.runtime.url
     }
   }
@@ -123,16 +117,8 @@
   async function saveStrmProxySettings() {
     savingStrmProxy.value = true
     try {
-      const res = await saveStrmProxy({
-        host: strmProxyHost.value.trim(),
-        port: Number(strmProxyPort.value),
-        upstreamHost: strmProxyUpstreamHost.value.trim(),
-        upstreamPort: Number(strmProxyUpstreamPort.value)
-      })
-      strmProxyHost.value = res.data.config.host
-      strmProxyPort.value = res.data.config.port
-      strmProxyUpstreamHost.value = res.data.config.upstreamHost
-      strmProxyUpstreamPort.value = res.data.config.upstreamPort
+      const res = await saveStrmProxy({ listen: strmProxyListen.value.trim() })
+      strmProxyListen.value = res.data.config.listen
       strmProxyUrl.value = res.data.runtime.url
       ElMessage.success('STRM 播放代理已保存并生效')
     } finally {
@@ -207,17 +193,8 @@
 
     <GlassPanel title="STRM 播放代理">
       <ElForm label-width="120px" label-position="left">
-        <ElFormItem label="Xiaoya 地址">
-          <ElInput v-model="strmProxyUpstreamHost" placeholder="127.0.0.1" clearable />
-        </ElFormItem>
-        <ElFormItem label="Xiaoya 端口">
-          <ElInputNumber v-model="strmProxyUpstreamPort" :min="1" :max="65535" :step="1" />
-        </ElFormItem>
         <ElFormItem label="监听地址">
-          <ElInput v-model="strmProxyHost" placeholder="127.0.0.1" clearable />
-        </ElFormItem>
-        <ElFormItem label="监听端口">
-          <ElInputNumber v-model="strmProxyPort" :min="1024" :max="65535" :step="1" />
+          <ElInput v-model="strmProxyListen" placeholder="127.0.0.1:5679" clearable />
           <ElButton type="primary" :loading="savingStrmProxy" @click="saveStrmProxySettings">
             保存并重启
           </ElButton>

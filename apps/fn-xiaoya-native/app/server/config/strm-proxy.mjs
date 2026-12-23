@@ -3,6 +3,8 @@
  *
  * 默认只监听回环地址，避免无意中把代理暴露到局域网；
  * 需要其它设备上的飞牛影视访问时，用户显式改为 0.0.0.0 或 NAS 局域网 IP。
+ *
+ * 上游 Xiaoya 地址由应用自动使用本机 5678，不在这里配置。
  */
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,28 +12,37 @@ import { randomUUID } from 'node:crypto'
 import { stateDir } from '../paths.mjs'
 
 const FILE = 'strm-proxy.json'
-export const DEFAULT_STRM_PROXY = Object.freeze({
-  host: '127.0.0.1',
-  port: 5679,
-  upstreamHost: '127.0.0.1',
-  upstreamPort: 5678,
-})
+export const DEFAULT_STRM_PROXY = Object.freeze({ listen: '127.0.0.1:5679' })
 
 function path() {
   return join(stateDir, FILE)
 }
 
+/** 解析 host:port；支持 [IPv6]:port。 */
+export function parseListen(value) {
+  const text = String(value ?? '').trim()
+  const match = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(text)
+  if (match === null) throw new Error('监听地址格式应为 host:port')
+  const host = match[1].replace(/^\[|\]$/g, '')
+  const port = Number(match[2])
+  if (host === '' || !/^[a-zA-Z0-9.:-]+$/.test(host) || host.length > 255) {
+    throw new Error('监听地址格式不正确')
+  }
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    throw new Error('监听端口必须是 1024-65535 的整数')
+  }
+  return { host, port }
+}
+
 export function readStrmProxyConfig() {
   try {
     const raw = JSON.parse(readFileSync(path(), 'utf8'))
-    return {
-      host: typeof raw?.host === 'string' && raw.host.trim() !== '' ? raw.host.trim() : DEFAULT_STRM_PROXY.host,
-      port: Number.isInteger(raw?.port) ? raw.port : DEFAULT_STRM_PROXY.port,
-      upstreamHost: typeof raw?.upstreamHost === 'string' && raw.upstreamHost.trim() !== ''
-        ? raw.upstreamHost.trim()
-        : DEFAULT_STRM_PROXY.upstreamHost,
-      upstreamPort: Number.isInteger(raw?.upstreamPort) ? raw.upstreamPort : DEFAULT_STRM_PROXY.upstreamPort,
-    }
+    // 兼容旧版 {host, port} 配置。
+    const listen = typeof raw?.listen === 'string' && raw.listen.trim() !== ''
+      ? raw.listen.trim()
+      : `${raw?.host ?? '127.0.0.1'}:${raw?.port ?? 5679}`
+    parseListen(listen)
+    return { listen }
   }
   catch {
     return { ...DEFAULT_STRM_PROXY }
@@ -39,23 +50,9 @@ export function readStrmProxyConfig() {
 }
 
 export function writeStrmProxyConfig(input = {}) {
-  const host = typeof input.host === 'string' ? input.host.trim() : ''
-  const port = Number(input.port)
-  if (host === '' || !/^[a-zA-Z0-9.:-]+$/.test(host) || host.length > 255) {
-    throw new Error('监听地址格式不正确')
-  }
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-    throw new Error('监听端口必须是 1024-65535 的整数')
-  }
-  const upstreamHost = typeof input.upstreamHost === 'string' ? input.upstreamHost.trim() : ''
-  const upstreamPort = Number(input.upstreamPort)
-  if (upstreamHost === '' || !/^[a-zA-Z0-9.:-]+$/.test(upstreamHost) || upstreamHost.length > 255) {
-    throw new Error('小雅服务地址格式不正确')
-  }
-  if (!Number.isInteger(upstreamPort) || upstreamPort < 1 || upstreamPort > 65535) {
-    throw new Error('小雅服务端口必须是 1-65535 的整数')
-  }
-  const value = { host, port, upstreamHost, upstreamPort }
+  const listen = typeof input.listen === 'string' ? input.listen.trim() : ''
+  parseListen(listen)
+  const value = { listen }
   mkdirSync(stateDir, { recursive: true })
   const target = path()
   const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`

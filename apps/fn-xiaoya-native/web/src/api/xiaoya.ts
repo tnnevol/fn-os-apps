@@ -331,11 +331,8 @@ export function clearTasks(statuses: string[] = []) {
 }
 
 export interface StrmProxyConfig {
-  host: string
-  port: number
-  /** 代理实际访问的小雅服务地址 */
-  upstreamHost: string
-  upstreamPort: number
+  /** 监听地址，格式 host:port */
+  listen: string
 }
 
 export interface StrmProxyState {
