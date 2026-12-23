@@ -282,3 +282,5 @@ lastVerified: 2026-12-15
 | 2026-12-23 | 修复 FileStreamRotator 的 error 事件未处理导致 ERR_STREAM_DESTROYED 退出应用 |
 
 | 2026-12-23 | Compose 卡片移除原始日志区域，Compose 输出统一写入应用日志 `[compose]` |
+
+| 2026-12-23 | 移动端主题图标增加 v-if 条件并使用兼容的 max-width 媒体查询，确保彻底隐藏 |

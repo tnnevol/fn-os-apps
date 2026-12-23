@@ -6,7 +6,7 @@ import { repositoryRoot } from '../config/paths.js'
 import { readFpkApps, type FpkApp } from '../config/workspace.js'
 import { runDocsBuild } from './docs.js'
 import { addBooleanArgs } from '../core/command-args.js'
-import { runCommand } from '../core/process.js'
+import { captureCommandOutput, runCommand } from '../core/process.js'
 import { askBuildSelection, askFpkApps } from '../ui/prompts.js'
 
 /**
@@ -29,6 +29,31 @@ function fpkProduced(appDir: string, appname: string, startedAt: number): boolea
   }
 }
 
+/**
+ * 断言 FPK 带开发者签名。
+ *
+ * `fnpack` 1.3.x 在缺证书时 `build` 会直接失败，正常不会产出未签名包；但构建链路
+ * 允许换 fnpack 版本，旧版或某些参数会绕过签名。这里独立校验产物本身：必须同时
+ * 包含 `META-INF/signature.json` 与 `META-INF/developer.crt`，缺一即失败——**签名
+ * 不是可选项**。
+ *
+ * 用 tar 清单而不是 `fnpack` 自己的接口：它没有「只验证不构建」的入口，而归档
+ * 清单就是产物的事实。
+ *
+ * @param fpkPath - 已落名的 FPK 绝对路径。
+ */
+export async function assertFpkSigned(fpkPath: string): Promise<void> {
+  const listing = await captureCommandOutput('tar', ['-tzf', fpkPath], repositoryRoot)
+  if (listing === undefined) {
+    throw new Error(`无法读取 FPK 内容以校验签名：${fpkPath}`)
+  }
+  const entries = new Set(listing.split('\n').map(line => line.trim()).filter(Boolean))
+  const missing = ['META-INF/signature.json', 'META-INF/developer.crt'].filter(entry => !entries.has(entry))
+  if (missing.length > 0) {
+    throw new Error(`FPK 未签名（缺少 ${missing.join('、')}）：${fpkPath}。构建必须产出带签名的包。`)
+  }
+}
+
 async function buildFpkApps(apps: FpkApp[]): Promise<void> {
   const failures: string[] = []
   for (const app of apps) {
@@ -46,6 +71,17 @@ async function buildFpkApps(apps: FpkApp[]): Promise<void> {
     if (!fpkProduced(appDir, app.name, startedAt)) {
       console.error(`fnpack reported success but ${app.name}.fpk was not produced; treating as build failure.`)
       failures.push(`${app.name}: fnpack exited with code 0 but ${app.name}.fpk was not produced`)
+      continue
+    }
+
+    try {
+      // 签名校验放在产物存在性检查之后：校验对象就是本次构建出的最终交付文件。
+      await assertFpkSigned(join(appDir, `${app.name}.fpk`))
+    }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      console.error(message)
+      failures.push(`${app.name}: ${message}`)
     }
   }
 
