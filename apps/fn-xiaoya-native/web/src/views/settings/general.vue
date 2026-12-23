@@ -205,7 +205,7 @@
         <ElFormItem label="监听端口">
           <ElInputNumber v-model="strmProxyPort" :min="1024" :max="65535" :step="1" />
           <ElButton type="primary" :loading="savingStrmProxy" @click="saveStrmProxySettings">
-            保存并重启代理
+            保存并重启
           </ElButton>
         </ElFormItem>
       </ElForm>
