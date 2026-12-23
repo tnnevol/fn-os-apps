@@ -84,6 +84,7 @@ async function readJson(req) {
 
 /** 写 JSON 响应。 */
 function sendJson(res, status, body) {
+  if (res.headersSent || res.writableEnded || res.destroyed) return
   const payload = JSON.stringify(body)
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -132,6 +133,9 @@ export function createApp({ router, staticHandler }) {
         sendJson(res, 200, result ?? { code: 0, message: 'ok', data: null })
       }
       catch (error) {
+        // SSE/客户端断开后可能已经发送过响应；不能再 writeHead，否则
+        // ERR_HTTP_HEADERS_SENT 会从 catch 分支逃逸并杀死 Node 进程。
+        if (res.headersSent || res.writableEnded || res.destroyed) return
         const normalized = normalizeError(error)
         sendJson(res, normalized.status, normalized.toBody())
       }
@@ -143,6 +147,7 @@ export function createApp({ router, staticHandler }) {
       await staticHandler(req, res, pathname)
     }
     catch (error) {
+      if (res.headersSent || res.writableEnded || res.destroyed) return
       const normalized = normalizeError(error)
       sendJson(res, normalized.status, normalized.toBody())
     }
