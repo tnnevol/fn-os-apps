@@ -89,17 +89,19 @@ appcenter-cli install-local
 ### fnpack 打包
 
 **官方下载地址**：[飞牛 fnpack](https://developer.fnnas.com/docs/cli/fnpack/)
-**当前版本**：1.2.3
+**当前版本**：1.3.3
 
 ```bash
 # macOS Apple Silicon
-chmod +x fnpack-1.2.3-darwin-arm64
-sudo mv fnpack-1.2.3-darwin-arm64 /usr/local/bin/fnpack
+chmod +x fnpack-1.3.3-darwin-arm64
+sudo mv fnpack-1.3.3-darwin-arm64 /usr/local/bin/fnpack
 
 # Linux x86
-chmod +x fnpack-1.2.3-linux-amd64
-sudo mv fnpack-1.2.3-linux-amd64 /usr/local/bin/fnpack
+chmod +x fnpack-1.3.3-linux-amd64
+sudo mv fnpack-1.3.3-linux-amd64 /usr/local/bin/fnpack
 ```
+
+fnpack 1.3.x 默认要求开发者证书签名；本地首次构建前先按 [fnpack 打包](docs/build/fnpack.md) 导入证书，CI 从 GitHub Secrets 现场导入，证书不得进入缓存。
 
 打包命令：
 

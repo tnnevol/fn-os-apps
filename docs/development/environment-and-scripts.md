@@ -45,7 +45,7 @@
 | --- | --- | --- |
 | Node.js | 24，最低 `>=24.0.0` | `.nvmrc`、根 `package.json#engines` |
 | pnpm | `>=11.16.0`，项目固定 `11.16.0` | 根 `package.json#packageManager`、CI |
-| [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) | 本地 `1.2.3`；CI 构建 Workflow 当前使用 `1.2.1` | 本机 `PATH`、`.github/workflows/build-*.yml` |
+| [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) | 本地与 CI 构建 Workflow 均使用 `1.3.3`，缺开发者证书时构建失败 | 本机 `PATH`、`.github/workflows/build-*.yml` |
 
 初始化环境：
 
@@ -56,7 +56,7 @@ node --version
 pnpm --version
 ```
 
-调整 Node.js、pnpm 或 fnpack 版本时，同时检查 `.nvmrc`、根 `package.json`、相关 Workflow 和本页。CI 的 fnpack 版本目前与本地版本不同，不要在未同步 Workflow 的情况下自行假定两者一致。
+调整 Node.js、pnpm 或 fnpack 版本时，同时检查 `.nvmrc`、根 `package.json`、相关 Workflow 和本页。fnpack 1.3.x 要求开发者证书签名：本地构建前需按 [fnpack 打包](../build/fnpack) 导入证书，CI 从 GitHub Secrets 现场导入，证书不能进入缓存。
 
 ## FPK 应用开发
 
@@ -83,7 +83,7 @@ fnpack create <app-name> --template docker
 | --- | --- |
 | [`fnnas-docs` Skill](https://github.com/tnnevol/skills/tree/main/skills/fnnas-docs) | 查询 Manifest、生命周期、权限、资源和向导约束 |
 | [fnOS 应用开放平台](https://developer.fnnas.com/) | 平台规则、开放 API 和 fnpack 参考 |
-| `fnpack 1.2.3` | 本地校验应用目录并生成 `.fpk` |
+| `fnpack 1.3.3` | 本地校验应用目录、签名并生成 `.fpk` |
 | fnOS 测试设备 | 验证安装、升级、启动、停止、权限和卸载 |
 | `appcenter-cli` | 在 fnOS 设备端安装和检查应用（需要设备侧 RPC 权限） |
 | Midscene（`@midscene/web`） | 驱动 fnOS Web UI 完成安装、启停、卸载与入口验证（`appcenter-cli` 不可用时的通道） |

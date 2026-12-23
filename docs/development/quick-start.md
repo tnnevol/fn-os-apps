@@ -8,7 +8,7 @@
 | --- | --- |
 | Node.js | `>=24.0.0` |
 | pnpm | `>=11.16.0` |
-| [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) | 本地使用 [`1.2.3`](https://developer.fnnas.com/docs/cli/fnpack/) |
+| [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) | 本地使用 [`1.3.3`](https://developer.fnnas.com/docs/cli/fnpack/)，构建前需导入开发者证书 |
 
 fnOS 设备侧还需要安装应用声明的运行时或中间件依赖，例如 Node.js、Python、Redis 等。
 
@@ -31,7 +31,7 @@ pnpm run start
 
 ## 构建应用
 
-先按照 [fnpack 打包](../build/fnpack) 安装 `fnpack`，然后进入具体应用目录：
+先按照 [fnpack 打包](../build/fnpack) 安装 `fnpack` 并导入开发者证书，然后进入具体应用目录：
 
 ```bash
 cd apps/<appname>
