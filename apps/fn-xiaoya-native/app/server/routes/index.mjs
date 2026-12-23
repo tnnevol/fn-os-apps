@@ -69,7 +69,7 @@ import { readLogRetention, writeLogRetention } from '../logs/rotation.mjs'
 import { readStrmReplaceConfig, writeStrmReplaceConfig } from '../sync/strm-config.mjs'
 import { readStrmProxyConfig, writeStrmProxyConfig } from '../config/strm-proxy.mjs'
 import { startStrmProxy, stopStrmProxy, strmProxyInfo } from '../http/strm-proxy.mjs'
-import { appLogSse, containerLogSse, syncSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
+import { appLogSse, composeSse, containerLogSse, syncSse, taskDetailSse, tasksSse } from '../logs/stream.mjs'
 import { listAddresses } from '../system/net.mjs'
 import { cancelSync, startSync, syncSnapshot } from '../sync/task.mjs'
 import {
@@ -474,6 +474,9 @@ export function registerRoutes(router) {
   })
 
   /* ── 实时事件（SSE） ───────────────────────────────── */
+
+  /** Compose 操作状态。 */
+  router.get('/api/events/compose', async ctx => composeSse(ctx))
 
   /** 应用日志：服务端监听 server.log，变化即推。 */
   router.get('/api/events/app-log', async ctx => appLogSse(ctx))

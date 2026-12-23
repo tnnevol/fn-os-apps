@@ -15,7 +15,7 @@
 import { watch } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { createChannel, createSession } from '../vendor/better-sse.mjs'
-import { alistLogs, streamContainerLogs } from '../docker/manager.mjs'
+import { alistLogs, composeEvents, composeOperationState, streamContainerLogs } from '../docker/manager.mjs'
 import { getTask, listTasks, taskEvents } from '../tasks/engine.mjs'
 import { syncEvents, syncSnapshot } from '../sync/task.mjs'
 import { appLogPath, readAppLog } from './app-log.mjs'
@@ -49,6 +49,11 @@ let appLogTimer = null
 const containerChannels = new Map()
 const containerTailers = new Map()
 const containerRetryTimers = new Map()
+
+/** Compose 操作通道：一个全局快照。 */
+const composeChannel = createChannel()
+let composeTimer = null
+let composeListenerAttached = false
 
 /** 任务通道：列表一份，单个任务各一份。 */
 const syncChannel = createChannel()
@@ -113,6 +118,30 @@ function scheduleAppLogPush() {
     appLogTimer = null
     appLogChannel.broadcast(appLogSnapshot(), 'snapshot')
   }, APP_LOG_COALESCE_MS)
+}
+
+/**
+ * Compose 操作状态 SSE。
+ *
+ * @param {object} ctx 路由上下文
+ * @param {import('node:http').IncomingMessage} ctx.req 请求
+ * @param {import('node:http').ServerResponse} ctx.res 响应
+ * @returns {Promise<symbol>} 已自行写响应
+ */
+export async function composeSse({ req, res }) {
+  if (!composeListenerAttached) {
+    composeListenerAttached = true
+    composeEvents.on('change', () => {
+      if (composeTimer !== null) return
+      composeTimer = setTimeout(() => {
+        composeTimer = null
+        composeChannel.broadcast({ operation: composeOperationState() }, 'snapshot')
+      }, 250)
+    })
+  }
+  const session = await attach(req, res, composeChannel)
+  session.push({ operation: composeOperationState() }, 'snapshot')
+  return RAW_RESPONSE
 }
 
 /**

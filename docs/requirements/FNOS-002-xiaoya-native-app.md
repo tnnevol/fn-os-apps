@@ -270,3 +270,5 @@ lastVerified: 2026-12-15
 | 2026-12-21 | 同步目录无应用配置时自动导入 `xiaoya/scan-paths.txt`（忽略注释/非法路径并写入 sync.json）；应用已有目录配置后不再读取该文件 |
 
 | 2026-12-23 | Compose 全部启动显示镜像拉取/创建/启动阶段与滚动日志；Compose 操作后台提交并按阶段轮询 |
+
+| 2026-12-23 | Compose 操作进度改用 `/api/events/compose` SSE 推送，移除前端 1.5 秒轮询 |

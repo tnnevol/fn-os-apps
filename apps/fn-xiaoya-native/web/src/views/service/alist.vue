@@ -7,7 +7,7 @@
   前端只负责不提供越界入口。
 -->
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
   import { storeToRefs } from 'pinia'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import ContainerStatusCard from '@/components/container/ContainerStatusCard.vue'
@@ -24,6 +24,7 @@
     cleanerAction,
     fetchCleanerStatus,
     fetchComposeStatus,
+    eventStreamUrl,
     fetchStrmProxy,
     strmProxyAction,
     tvConnectorAction,
@@ -119,25 +120,49 @@
     try {
       const res = await composeAction(action)
       ElMessage.info(res.data.message)
-      // 后台 compose 可能持续数十秒，轮询状态而不是挂住一个长请求。
-      for (let i = 0; i < 240; i += 1) {
-        const state = await fetchComposeStatus()
-        composeOperation.value = state.data.operation ?? null
-        const operation = state.data.operation
-        if (operation?.status === 'failed') throw new Error(operation.message || 'Compose 操作失败')
-        if (operation?.status === 'succeeded') {
-          ElMessage.success(operation.message)
-          break
-        }
-        if (i === 239) throw new Error('Compose 操作超时')
-        await new Promise((resolve) => setTimeout(resolve, 1500))
-      }
-      await Promise.all([loadCompose(), load(), loadTv(), loadCleaner()])
+      // 进度由 /api/events/compose SSE 推送，不再轮询。
     } catch (error) {
-      ElMessage.error(error instanceof Error ? error.message : String(error))
-    } finally {
       composeActionLoading.value = ''
+      ElMessage.error(error instanceof Error ? error.message : String(error))
     }
+  }
+
+  /** Compose 操作 SSE。 */
+  let composeStream: EventSource | undefined
+  let lastComposeStatus = ''
+
+  function startComposeStream() {
+    composeStream?.close()
+    lastComposeStatus = ''
+    composeStream = new EventSource(eventStreamUrl('/api/events/compose'))
+    composeStream.addEventListener('snapshot', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          operation?: import('@/api/xiaoya').ComposeOperation
+        }
+        const operation = data.operation ?? null
+        composeOperation.value = operation
+        if (operation === null || operation.status === lastComposeStatus) return
+        lastComposeStatus = operation.status
+        if (operation.status === 'running') {
+          composeActionLoading.value = operation.action as 'start' | 'stop' | 'clear'
+        } else if (operation.status === 'succeeded') {
+          composeActionLoading.value = ''
+          ElMessage.success(operation.message || 'Compose 操作完成')
+          void Promise.all([loadCompose(), load(), loadTv(), loadCleaner()])
+        } else if (operation.status === 'failed') {
+          composeActionLoading.value = ''
+          ElMessage.error(operation.message || 'Compose 操作失败')
+        }
+      } catch {
+        // 忽略单条异常
+      }
+    })
+  }
+
+  function stopComposeStream() {
+    composeStream?.close()
+    composeStream = undefined
   }
 
   /** 拉取小雅容器状态与镜像版本。 */
@@ -316,6 +341,7 @@
   })
 
   onMounted(async () => {
+    startComposeStream()
     await load()
     // 地址用于拼面板链接；失败不影响其它功能，因此不阻断
     try {
@@ -331,6 +357,10 @@
     void checkImage()
     void checkTvImage()
   })
+
+  onActivated(() => startComposeStream())
+  onDeactivated(() => stopComposeStream())
+  onUnmounted(() => stopComposeStream())
 </script>
 
 <template>

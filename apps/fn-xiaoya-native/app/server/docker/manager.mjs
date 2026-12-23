@@ -7,6 +7,7 @@
  * 命令与参数全部来自本模块的常量与已校验配置，路由只能选择动作名。
  */
 import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot, stateDir } from '../paths.mjs'
@@ -1276,6 +1277,10 @@ let composeOperation = {
   finishedAt: null,
 }
 
+/** Compose 操作变更事件，供 SSE 推送。 */
+export const composeEvents = new EventEmitter()
+composeEvents.setMaxListeners(0)
+
 /** 把 docker compose 的 plain 输出转换成可展示的阶段和日志。 */
 function updateComposeProgress(chunk) {
   if (composeOperation.status !== 'running') return
@@ -1297,11 +1302,18 @@ function updateComposeProgress(chunk) {
     composeOperation.stage = 'starting'
     composeOperation.progress = Math.max(composeOperation.progress ?? 0, 85)
   }
+  composeEvents.emit('change', composeOperationState())
 }
 
 /** 当前 Compose 操作状态。 */
 export function composeOperationState() {
   return { ...composeOperation }
+}
+
+/** 更新操作状态并通知 SSE 订阅者。 */
+function setComposeOperation(value) {
+  composeOperation = value
+  composeEvents.emit('change', composeOperationState())
 }
 
 /**
@@ -1325,7 +1337,7 @@ export async function composeAction(action) {
     stop: '正在停止所有容器',
     clear: '正在清除所有容器',
   }
-  composeOperation = {
+  setComposeOperation({
     status: 'running',
     action,
     message: messages[action],
@@ -1335,28 +1347,28 @@ export async function composeAction(action) {
     logs: [],
     startedAt: Date.now(),
     finishedAt: null,
-  }
+  })
   void (async () => {
     try {
       const result = await composeActionInner(action)
-      composeOperation = {
+      setComposeOperation({
         ...composeOperation,
         status: 'succeeded',
         message: result.message,
         stage: 'done',
         progress: 100,
         finishedAt: Date.now(),
-      }
+      })
     }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      composeOperation = {
+      setComposeOperation({
         ...composeOperation,
         status: 'failed',
         message,
         stage: 'failed',
         finishedAt: Date.now(),
-      }
+      })
       appendAppLog(`Compose ${action} 失败：${message}`, 'compose')
     }
   })()
