@@ -141,7 +141,7 @@
   },
   "menus": {
     "dashboard": {
-      "console": "运行概览"
+      "console": "看板"
     },
     "account": {
       "title": "账号配置",

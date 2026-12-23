@@ -377,6 +377,13 @@
 <style lang="scss" scoped>
   @use './style';
 
+  // 移动端菜单以抽屉方式展开，主题切换图标隐藏，避免与菜单项叠在一起
+  @media (width <= 800px) {
+    .menu-theme {
+      display: none;
+    }
+  }
+
   .menu-theme {
     position: absolute;
     right: 0;

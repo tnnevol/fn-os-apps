@@ -168,7 +168,13 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
   async function init() {
     if (initStarted) return
     initStarted = true
-    await Promise.all([refreshMedia(), refreshAuth(), refreshMetadata(), refreshContainers()])
+    await Promise.all([
+      refreshMedia(),
+      refreshAuth(),
+      refreshMetadata(),
+      refreshContainers(),
+      refreshHostOpenSupport()
+    ])
   }
 
   return {
