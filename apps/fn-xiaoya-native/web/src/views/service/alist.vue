@@ -51,6 +51,7 @@
   const tvImageCheck = ref<AlistImageCheck | null>(null)
   const checkingTvImage = ref(false)
   const composeActionLoading = ref<'start' | 'stop' | 'clear' | ''>('')
+  const composeOperation = ref<import('@/api/xiaoya').ComposeOperation | null>(null)
   /** 地址信息：用于拼小雅面板的直达链接 */
   const addresses = ref<AddressInfo | null>(null)
   /**
@@ -99,6 +100,12 @@
   /** 读取整套 compose 的容器列表。 */
   async function loadCompose() {
     await xiaoyaStore.refreshCompose()
+    try {
+      const state = await fetchComposeStatus()
+      composeOperation.value = state.data.operation ?? null
+    } catch {
+      // 保留上一次状态
+    }
   }
 
   /** 整组 compose 操作。 */
@@ -121,6 +128,7 @@
       // 后台 compose 可能持续数十秒，轮询状态而不是挂住一个长请求。
       for (let i = 0; i < 240; i += 1) {
         const state = await fetchComposeStatus()
+        composeOperation.value = state.data.operation ?? null
         const operation = state.data.operation
         if (operation?.status === 'failed') throw new Error(operation.message || 'Compose 操作失败')
         if (operation?.status === 'succeeded') {
@@ -402,6 +410,33 @@
           清除全部
         </ElButton>
       </div>
+      <div
+        v-if="composeOperation && composeOperation.status !== 'idle'"
+        class="alist__compose-progress"
+      >
+        <div class="alist__compose-progress-head">
+          <span>{{ composeOperation.stage }}</span>
+          <span>{{ composeOperation.progress }}%</span>
+        </div>
+        <ElProgress
+          :percentage="composeOperation.progress"
+          :status="
+            composeOperation.status === 'failed'
+              ? 'exception'
+              : composeOperation.status === 'succeeded'
+                ? 'success'
+                : undefined
+          "
+          :stroke-width="6"
+          :show-text="false"
+        />
+        <p v-if="composeOperation.detail" class="alist__compose-detail">
+          {{ composeOperation.detail }}
+        </p>
+        <pre v-if="composeOperation.logs?.length" class="alist__compose-log">{{
+          composeOperation.logs.slice(-5).join('\n')
+        }}</pre>
+      </div>
     </GlassPanel>
     <ContainerStatusCard
       title="运行状态"
@@ -499,6 +534,33 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
+
+    &__compose-progress {
+      padding-top: 12px;
+      border-top: 1px solid var(--el-border-color-lighter);
+    }
+
+    &__compose-progress-head {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+    }
+
+    &__compose-detail,
+    &__compose-log {
+      margin: 6px 0 0;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+      word-break: break-all;
+      white-space: pre-wrap;
+    }
+
+    &__compose-log {
+      max-height: 96px;
+      overflow: auto;
+    }
 
     &__log-controls {
       display: flex;

@@ -224,6 +224,10 @@ export interface ComposeOperation {
   status: 'idle' | 'running' | 'succeeded' | 'failed'
   action: string
   message: string
+  stage: string
+  progress: number
+  detail: string
+  logs: string[]
   startedAt: number | null
   finishedAt: number | null
 }

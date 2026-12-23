@@ -98,7 +98,7 @@ export async function runDockerRaw(args) {
 }
 
 
-function runDocker(args, { timeoutMs = 120_000 } = {}) {
+function runDocker(args, { timeoutMs = 120_000, onOutput = null } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
@@ -108,8 +108,14 @@ function runDocker(args, { timeoutMs = 120_000 } = {}) {
       reject(serverError('Docker 命令超时', '请检查 Docker 服务是否响应，稍后重试'))
     }, timeoutMs)
 
-    child.stdout.on('data', (chunk) => { stdout += chunk })
-    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+      onOutput?.(chunk.toString(), 'stdout')
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+      onOutput?.(chunk.toString(), 'stderr')
+    })
     child.on('error', (error) => {
       clearTimeout(timer)
       reject(normalizeDockerSpawnError(error))
@@ -697,7 +703,8 @@ export function streamContainerLogs(service, { onLine, onError, onEnd }) {
 async function runCompose(subcommand, extraArgs = [], options) {
   writeCompose(readAlistImage())
   const profileArgs = readTvTokenSwitch() ? ['--profile', 'tvtoken'] : []
-  const args = ['compose', '--project-directory', composeDir, '-p', composeProject, ...profileArgs, subcommand, ...extraArgs]
+  const progressArgs = options?.progress === 'plain' ? ['--progress', 'plain'] : []
+  const args = ['compose', ...progressArgs, '--project-directory', composeDir, '-p', composeProject, ...profileArgs, subcommand, ...extraArgs]
   const result = await runDocker(args, options)
   if (result.code !== 0) {
     const explained = explainDockerFailure(result.stderr, subcommand)
@@ -1261,8 +1268,35 @@ let composeOperation = {
   status: 'idle',
   action: '',
   message: '',
+  stage: 'idle',
+  progress: 0,
+  detail: '',
+  logs: [],
   startedAt: null,
   finishedAt: null,
+}
+
+/** 把 docker compose 的 plain 输出转换成可展示的阶段和日志。 */
+function updateComposeProgress(chunk) {
+  if (composeOperation.status !== 'running') return
+  const text = String(chunk)
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  if (lines.length > 0) {
+    composeOperation.logs = [...(composeOperation.logs ?? []), ...lines].slice(-120)
+    composeOperation.detail = lines[lines.length - 1].slice(0, 300)
+  }
+  if (/Pulling|Downloading|Extracting|Pull complete|Waiting/i.test(text)) {
+    composeOperation.stage = 'pulling'
+    composeOperation.progress = Math.max(composeOperation.progress ?? 0, 15)
+  }
+  else if (/Creating|Created/i.test(text)) {
+    composeOperation.stage = 'creating'
+    composeOperation.progress = Math.max(composeOperation.progress ?? 0, 55)
+  }
+  else if (/Starting|Started|Running/i.test(text)) {
+    composeOperation.stage = 'starting'
+    composeOperation.progress = Math.max(composeOperation.progress ?? 0, 85)
+  }
 }
 
 /** 当前 Compose 操作状态。 */
@@ -1295,6 +1329,10 @@ export async function composeAction(action) {
     status: 'running',
     action,
     message: messages[action],
+    stage: action === 'start' ? 'starting' : action,
+    progress: 0,
+    detail: '',
+    logs: [],
     startedAt: Date.now(),
     finishedAt: null,
   }
@@ -1302,20 +1340,21 @@ export async function composeAction(action) {
     try {
       const result = await composeActionInner(action)
       composeOperation = {
+        ...composeOperation,
         status: 'succeeded',
-        action,
         message: result.message,
-        startedAt: composeOperation.startedAt,
+        stage: 'done',
+        progress: 100,
         finishedAt: Date.now(),
       }
     }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       composeOperation = {
+        ...composeOperation,
         status: 'failed',
-        action,
         message,
-        startedAt: composeOperation.startedAt,
+        stage: 'failed',
         finishedAt: Date.now(),
       }
       appendAppLog(`Compose ${action} 失败：${message}`, 'compose')
@@ -1330,7 +1369,11 @@ async function composeActionInner(action) {
   }
   if (action === 'start') {
     await migrateLegacyTvProject()
-    await runCompose('up', ['-d'], { timeoutMs: 600_000 })
+    await runCompose('up', ['-d'], {
+      timeoutMs: 600_000,
+      progress: 'plain',
+      onOutput: updateComposeProgress,
+    })
     writeDesiredContainers(['alist', TV_TOKEN_SERVICE, CLEANER_SERVICE])
     return { action, message: '所有容器已启动' }
   }
