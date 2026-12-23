@@ -88,6 +88,10 @@ function requestUpstream(target, method, headers) {
 }
 
 function forwardResponse(upstreamRes, res) {
+  if (res.headersSent || res.destroyed) {
+    upstreamRes.resume()
+    return
+  }
   const headers = copyHeaders(upstreamRes.headers)
   const status = upstreamRes.statusCode ?? 502
   const location = headers.location
@@ -230,10 +234,15 @@ export function createStrmProxyServer(options = {}) {
       throw new Error('内部跳转次数过多')
     }
     catch (error) {
-      logger(`代理失败：${url.pathname} ${error instanceof Error ? error.message : String(error)}`)
-      if (!res.headersSent) {
+      const message = error instanceof Error ? error.message : String(error)
+      // 客户端断开时 Node 可能已发送 headers；这不是代理业务失败，不再写第二份响应。
+      if (!res.headersSent && !res.destroyed) {
+        logger(`代理失败：${url.pathname} ${message}`)
         res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' })
         res.end('Bad Gateway')
+      }
+      else if (!/headers sent/i.test(message)) {
+        logger(`代理失败：${url.pathname} ${message}`)
       }
     }
   })
