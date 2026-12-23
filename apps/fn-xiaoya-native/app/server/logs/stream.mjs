@@ -29,11 +29,16 @@ import { appLogPath, readAppLog } from './app-log.mjs'
 export const RAW_RESPONSE = Symbol('raw-response')
 
 /** 新连接读取的行数：与应用日志页、容器日志页保持一致的量级。 */
-const APP_LOG_LINES = 1000
+const APP_LOG_LINES = 500
 const CONTAINER_LOG_LINES = 200
 
 /** 合并高频事件的时间窗：日志逐行到达，没必要一行推一次。 */
 const COALESCE_MS = 250
+/**
+ * 应用日志单独使用更长窗口：多个任务同时写日志时，短窗口会反复
+ * 同步读取 512KB 日志文件，阻塞 Node 事件循环并拖垮网关请求。
+ */
+const APP_LOG_COALESCE_MS = 2000
 
 /** 应用日志通道：所有订阅同一份快照。 */
 const appLogChannel = createChannel()
@@ -101,11 +106,13 @@ function ensureAppLogWatcher() {
 
 /** 合并窗口内只推一次。 */
 function scheduleAppLogPush() {
+  // 没有订阅者时不做无意义的文件读取；新订阅会主动推一次初始快照。
+  if (appLogChannel.activeSessions.length === 0) return
   if (appLogTimer !== null) return
   appLogTimer = setTimeout(() => {
     appLogTimer = null
     appLogChannel.broadcast(appLogSnapshot(), 'snapshot')
-  }, COALESCE_MS)
+  }, APP_LOG_COALESCE_MS)
 }
 
 /**
@@ -120,6 +127,13 @@ export async function appLogSse({ req, res }) {
   ensureAppLogWatcher()
   const session = await attach(req, res, appLogChannel)
   session.push(appLogSnapshot(), 'snapshot')
+  session.on('disconnected', () => {
+    if (appLogChannel.activeSessions.length !== 0) return
+    if (appLogTimer !== null) clearTimeout(appLogTimer)
+    appLogTimer = null
+    appLogWatcher?.close()
+    appLogWatcher = null
+  })
   return RAW_RESPONSE
 }
 
