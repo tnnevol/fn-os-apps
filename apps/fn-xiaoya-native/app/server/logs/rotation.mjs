@@ -98,7 +98,27 @@ function createRotator() {
     file_options: { flags: 'a', mode: 0o644 },
   }
   if (days > 0) options.max_logs = `${days}d`
-  return getStream(options)
+  const stream = getStream(options)
+  /*
+   * file-stream-rotator 把底层 fs WriteStream 的 error 事件直接转发到
+   * 自身；如果没有 error listener，轮转/删除竞态会变成未捕获异常并让
+   * Node 进程退出（ERR_STREAM_DESTROYED）。这里必须消费错误，下一次
+   * 写日志时重新创建流。
+   */
+  stream.on('error', (error) => {
+    console.error('[fn-xiaoya-native] 应用日志流错误，将重建：', error)
+    try {
+      stream.destroy?.()
+    }
+    catch {
+      // 流已经销毁时忽略
+    }
+    if (rotator === stream) {
+      rotator = null
+      rotationReady = false
+    }
+  })
+  return stream
 }
 
 /** 启动/重建分片流。 */
