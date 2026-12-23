@@ -53,6 +53,8 @@
   /** STRM 播放代理：默认只监听回环地址 */
   const strmProxyHost = ref('127.0.0.1')
   const strmProxyPort = ref(5679)
+  const strmProxyUpstreamHost = ref('127.0.0.1')
+  const strmProxyUpstreamPort = ref(5678)
   const strmProxyUrl = ref('')
   const savingStrmProxy = ref(false)
 
@@ -80,6 +82,8 @@
     if (strmProxyRes.data) {
       strmProxyHost.value = strmProxyRes.data.data.config.host
       strmProxyPort.value = strmProxyRes.data.data.config.port
+      strmProxyUpstreamHost.value = strmProxyRes.data.data.config.upstreamHost
+      strmProxyUpstreamPort.value = strmProxyRes.data.data.config.upstreamPort
       strmProxyUrl.value = strmProxyRes.data.data.runtime.url
     }
   }
@@ -121,10 +125,14 @@
     try {
       const res = await saveStrmProxy({
         host: strmProxyHost.value.trim(),
-        port: Number(strmProxyPort.value)
+        port: Number(strmProxyPort.value),
+        upstreamHost: strmProxyUpstreamHost.value.trim(),
+        upstreamPort: Number(strmProxyUpstreamPort.value)
       })
       strmProxyHost.value = res.data.config.host
       strmProxyPort.value = res.data.config.port
+      strmProxyUpstreamHost.value = res.data.config.upstreamHost
+      strmProxyUpstreamPort.value = res.data.config.upstreamPort
       strmProxyUrl.value = res.data.runtime.url
       ElMessage.success('STRM 播放代理已保存并生效')
     } finally {
@@ -199,6 +207,12 @@
 
     <GlassPanel title="STRM 播放代理">
       <ElForm label-width="120px" label-position="left">
+        <ElFormItem label="Xiaoya 地址">
+          <ElInput v-model="strmProxyUpstreamHost" placeholder="127.0.0.1" clearable />
+        </ElFormItem>
+        <ElFormItem label="Xiaoya 端口">
+          <ElInputNumber v-model="strmProxyUpstreamPort" :min="1" :max="65535" :step="1" />
+        </ElFormItem>
         <ElFormItem label="监听地址">
           <ElInput v-model="strmProxyHost" placeholder="127.0.0.1" clearable />
         </ElFormItem>

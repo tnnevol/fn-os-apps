@@ -333,11 +333,14 @@ export function clearTasks(statuses: string[] = []) {
 export interface StrmProxyConfig {
   host: string
   port: number
+  /** 代理实际访问的小雅服务地址 */
+  upstreamHost: string
+  upstreamPort: number
 }
 
 export interface StrmProxyState {
   config: StrmProxyConfig
-  runtime: StrmProxyConfig & { running: boolean; url: string }
+  runtime: StrmProxyConfig & { running: boolean; url: string; upstream: string }
 }
 
 export function fetchStrmProxy() {

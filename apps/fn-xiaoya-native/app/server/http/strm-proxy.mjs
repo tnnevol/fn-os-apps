@@ -243,6 +243,7 @@ export function strmProxyInfo() {
     ...config,
     running: currentServer !== null,
     url: `http://${displayHost}:${config.port}/d`,
+    upstream: `http://${config.upstreamHost}:${config.upstreamPort}`,
   }
 }
 
@@ -255,9 +256,12 @@ export function strmProxyInfo() {
  * @returns {Promise<ReturnType<typeof strmProxyInfo>>}
  */
 export async function startStrmProxy(options = {}) {
+  const saved = readStrmProxyConfig()
   const config = {
-    host: options.host ?? readStrmProxyConfig().host,
-    port: Number(options.port ?? readStrmProxyConfig().port),
+    host: options.host ?? saved.host,
+    port: Number(options.port ?? saved.port),
+    upstreamHost: options.upstreamHost ?? saved.upstreamHost,
+    upstreamPort: Number(options.upstreamPort ?? saved.upstreamPort),
   }
   const logger = options.logger ?? log
   if (currentServer !== null) {
@@ -265,7 +269,10 @@ export async function startStrmProxy(options = {}) {
     currentServer = null
     await new Promise(resolve => previous.close(resolve))
   }
-  const server = createStrmProxyServer(options)
+  const server = createStrmProxyServer({
+    ...options,
+    upstream: options.upstream ?? `http://${config.upstreamHost}:${config.upstreamPort}`,
+  })
   await new Promise((resolve, reject) => {
     function onError(error) {
       server.off('listening', onListening)

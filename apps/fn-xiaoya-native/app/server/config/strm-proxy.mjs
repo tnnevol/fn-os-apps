@@ -10,7 +10,12 @@ import { randomUUID } from 'node:crypto'
 import { stateDir } from '../paths.mjs'
 
 const FILE = 'strm-proxy.json'
-export const DEFAULT_STRM_PROXY = Object.freeze({ host: '127.0.0.1', port: 5679 })
+export const DEFAULT_STRM_PROXY = Object.freeze({
+  host: '127.0.0.1',
+  port: 5679,
+  upstreamHost: '127.0.0.1',
+  upstreamPort: 5678,
+})
 
 function path() {
   return join(stateDir, FILE)
@@ -22,6 +27,10 @@ export function readStrmProxyConfig() {
     return {
       host: typeof raw?.host === 'string' && raw.host.trim() !== '' ? raw.host.trim() : DEFAULT_STRM_PROXY.host,
       port: Number.isInteger(raw?.port) ? raw.port : DEFAULT_STRM_PROXY.port,
+      upstreamHost: typeof raw?.upstreamHost === 'string' && raw.upstreamHost.trim() !== ''
+        ? raw.upstreamHost.trim()
+        : DEFAULT_STRM_PROXY.upstreamHost,
+      upstreamPort: Number.isInteger(raw?.upstreamPort) ? raw.upstreamPort : DEFAULT_STRM_PROXY.upstreamPort,
     }
   }
   catch {
@@ -38,7 +47,15 @@ export function writeStrmProxyConfig(input = {}) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
     throw new Error('监听端口必须是 1024-65535 的整数')
   }
-  const value = { host, port }
+  const upstreamHost = typeof input.upstreamHost === 'string' ? input.upstreamHost.trim() : ''
+  const upstreamPort = Number(input.upstreamPort)
+  if (upstreamHost === '' || !/^[a-zA-Z0-9.:-]+$/.test(upstreamHost) || upstreamHost.length > 255) {
+    throw new Error('小雅服务地址格式不正确')
+  }
+  if (!Number.isInteger(upstreamPort) || upstreamPort < 1 || upstreamPort > 65535) {
+    throw new Error('小雅服务端口必须是 1-65535 的整数')
+  }
+  const value = { host, port, upstreamHost, upstreamPort }
   mkdirSync(stateDir, { recursive: true })
   const target = path()
   const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`
