@@ -116,7 +116,7 @@ async function resolveInternalViaContainer(location, logger) {
   target.protocol = 'http:'
   const url = target.toString()
   const attempts = [
-    ['wget', '--server-response', '--spider', '--timeout=20', '--tries=1', url],
+    ['wget', '--server-response', '--spider', '--max-redirect=0', '--timeout=20', '--tries=1', url],
     ['curl', '-sS', '-D', '-', '-o', '/dev/null', '--max-time', '20', url],
   ]
   for (const command of attempts) {
@@ -127,6 +127,7 @@ async function resolveInternalViaContainer(location, logger) {
         logger(`容器内解析内部跳转：${target.host} -> ${found.slice(0, 180)}`)
         return found
       }
+      logger(`容器内解析无 Location(${command[0]}) code=${result.code} stderr=${result.stderr.slice(0, 180)}`)
     }
     catch (error) {
       logger(`容器内解析失败(${command[0]})：${error instanceof Error ? error.message : String(error)}`)
