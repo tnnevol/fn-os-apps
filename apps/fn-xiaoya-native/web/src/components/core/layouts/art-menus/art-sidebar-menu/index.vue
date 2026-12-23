@@ -353,7 +353,12 @@
         不必让用户去顶栏右侧找。折叠时只留图标（悬停给名称），展开时
         图标 + 下一次切换到的主题名，一眼知道点下去会变成什么。
       -->
-      <div v-if="!isMobileScreen" class="menu-theme" :class="{ 'is-close': !menuOpen }" @click="themeAnimation">
+      <div
+        v-if="!isMobileScreen"
+        class="menu-theme"
+        :class="{ 'is-close': !menuOpen }"
+        @click="themeAnimation"
+      >
         <ElTooltip :disabled="menuOpen" :content="nextThemeLabel" placement="right" :offset="12">
           <div class="menu-theme__inner" :style="{ color: getMenuTheme.textColor }">
             <ArtSvgIcon class="menu-theme__icon" :icon="isDark ? 'ri:sun-fill' : 'ri:moon-line'" />
@@ -378,7 +383,7 @@
   @use './style';
 
   // 移动端菜单以抽屉方式展开，主题切换图标隐藏，避免与菜单项叠在一起
-  @media screen and (max-width: 800px) {
+  @media screen and (width <= 800px) {
     .menu-theme {
       display: none;
     }
