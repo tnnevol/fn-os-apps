@@ -26,6 +26,9 @@
       status: ContainerStatus | null
       /** status 尚未加载时的镜像回退值 */
       image?: string
+      /** 字段标题：容器卡片默认「镜像」，代理卡片可改成「上游服务」 */
+      imageLabel?: string
+      portsLabel?: string
       showRefresh?: boolean
       showOpen?: boolean
       showStart?: boolean
@@ -48,6 +51,8 @@
     }>(),
     {
       image: '',
+      imageLabel: '镜像',
+      portsLabel: '端口',
       showRefresh: false,
       showOpen: false,
       showStart: true,
@@ -101,13 +106,13 @@
           {{ stateText() }}
         </ElTag>
       </ElDescriptionsItem>
-      <ElDescriptionsItem label="镜像">
+      <ElDescriptionsItem :label="imageLabel">
         {{ status?.image || image || '—' }}
       </ElDescriptionsItem>
       <ElDescriptionsItem label="详细状态">
         {{ status?.statusText || '—' }}
       </ElDescriptionsItem>
-      <ElDescriptionsItem label="端口">
+      <ElDescriptionsItem :label="portsLabel">
         <span v-if="status?.ports?.length">{{ status.ports.join('，') }}</span>
         <span v-else>—</span>
       </ElDescriptionsItem>

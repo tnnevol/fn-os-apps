@@ -281,8 +281,8 @@
       exists: runtime.running,
       running: runtime.running,
       statusText: runtime.running ? '监听中' : '已停止',
-      image: `${runtime.host}:${runtime.port}`,
-      ports: []
+      image: runtime.upstream || '—',
+      ports: runtime.listen ? [runtime.listen] : []
     }
   })
 
@@ -462,6 +462,8 @@
       title="STRM 播放代理"
       :status="strmProxyCardStatus"
       :image="strmProxyCardStatus?.image"
+      image-label="上游服务"
+      ports-label="监听地址"
       show-refresh
       show-start
       show-stop
