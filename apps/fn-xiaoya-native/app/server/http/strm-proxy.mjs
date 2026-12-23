@@ -5,6 +5,10 @@
  * 某些客户端会把参数拼到 302 后的 CDN 地址上，导致播放失败。
  * 这里提供固定端口的 /d/* 反向代理：只转发到本机小雅，丢弃客户端追加的
  * query，由小雅重新生成干净的 115 CDN 302。
+ *
+ * 小雅有些部署会先 302 到 Docker 内部地址（如 172.20.0.2:45678），
+ * 这个地址对局域网播放器不可达；代理会在服务端跟随这类私有地址，
+ * 最终只把 CDN 的 302 返回给播放器。
  */
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
 import { appendAppLog } from '../logs/app-log.mjs'
@@ -21,6 +25,7 @@ const HOP_BY_HOP = new Set([
   'upgrade',
   'host',
 ])
+const REDIRECT_CODES = new Set([301, 302, 303, 307, 308])
 
 function defaultUpstream() {
   return process.env.XIAOYA_ALIST_UPSTREAM ?? 'http://127.0.0.1:5678'
@@ -28,6 +33,56 @@ function defaultUpstream() {
 
 function log(message) {
   appendAppLog(message, 'strm-proxy')
+}
+
+/** 是否是 Docker/局域网内部地址：这些 Location 由代理跟随，不交给播放器。 */
+export function isPrivateHost(hostname) {
+  const host = String(hostname).toLowerCase()
+  if (host === 'localhost' || host.endsWith('.local')) return true
+  if (host === '::1') return true
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true
+  if (/^172\.(?:1[6-9]|2\d|3[01])\./.test(host)) return true
+  return false
+}
+
+function copyHeaders(source) {
+  const out = {}
+  for (const [key, value] of Object.entries(source ?? {})) {
+    if (value === undefined || HOP_BY_HOP.has(key)) continue
+    out[key] = value
+  }
+  return out
+}
+
+function requestUpstream(target, method, headers) {
+  return new Promise((resolve, reject) => {
+    const upstream = httpRequest(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port || (target.protocol === 'https:' ? 443 : 80),
+        path: `${target.pathname}${target.search}`,
+        method,
+        headers,
+        timeout: 30_000,
+      },
+      resolve,
+    )
+    upstream.on('timeout', () => upstream.destroy(new Error('上游响应超时')))
+    upstream.on('error', reject)
+    upstream.end()
+  })
+}
+
+function forwardResponse(upstreamRes, res) {
+  const headers = copyHeaders(upstreamRes.headers)
+  const status = upstreamRes.statusCode ?? 502
+  const location = headers.location
+  if (typeof location === 'string' && location.startsWith('/')) {
+    headers.location = new URL(location, `http://${upstreamRes.headers.host ?? '127.0.0.1'}`).toString()
+  }
+  res.writeHead(status, headers)
+  upstreamRes.pipe(res)
 }
 
 /**
@@ -40,7 +95,7 @@ export function createStrmProxyServer(options = {}) {
   const upstreamBase = options.upstream ?? defaultUpstream()
   const logger = options.logger ?? log
 
-  return createHttpServer((req, res) => {
+  return createHttpServer(async (req, res) => {
     let url
     try {
       url = new URL(req.url ?? '/', 'http://localhost')
@@ -71,51 +126,45 @@ export function createStrmProxyServer(options = {}) {
      * 关键：丢弃客户端追加的 query（t/u/s/...），只把小雅自己的路径转发过去。
      * 这样小雅会根据路径重新签出 115 直链，而不是把客户端参数拼坏。
      */
-    const target = new URL(`${upstreamBase}${url.pathname}`)
-    const headers = { host: target.host }
+    const headers = {}
     for (const key of ['range', 'accept', 'accept-language', 'user-agent', 'if-range']) {
       const value = req.headers[key]
       if (value !== undefined) headers[key] = value
     }
     if (url.search !== '') logger(`丢弃播放器参数并转发：${url.pathname}${url.search}`)
 
-    const upstream = httpRequest(
-      {
-        protocol: target.protocol,
-        hostname: target.hostname,
-        port: target.port,
-        path: target.pathname,
-        method: req.method,
-        headers,
-        timeout: 30_000,
-      },
-      (upstreamRes) => {
-        const outHeaders = {}
-        for (const [key, value] of Object.entries(upstreamRes.headers)) {
-          if (value === undefined || HOP_BY_HOP.has(key)) continue
-          outHeaders[key] = value
+    let target = new URL(`${upstreamBase}${url.pathname}`)
+    try {
+      for (let hop = 0; hop <= 3; hop += 1) {
+        const upstreamHeaders = { ...headers, host: target.host }
+        const upstreamRes = await requestUpstream(target, req.method ?? 'GET', upstreamHeaders)
+        const status = upstreamRes.statusCode ?? 502
+        const location = upstreamRes.headers.location
+        if (REDIRECT_CODES.has(status) && typeof location === 'string') {
+          const next = new URL(location, target)
+          // 只跟随 Docker/局域网内部跳转；CDN 的 302 原样交给播放器。
+          if (isPrivateHost(next.hostname) && next.host !== target.host) {
+            logger(`跟随内部跳转：${target.host} -> ${next.host}${next.pathname}`)
+            upstreamRes.resume()
+            target = next
+            continue
+          }
         }
-        // 302 的 Location 可能是相对路径；补成绝对地址方便播放器跟随。
-        const location = outHeaders.location
-        if (typeof location === 'string' && location.startsWith('/')) {
-          outHeaders.location = new URL(location, upstreamBase).toString()
+        forwardResponse(upstreamRes, res)
+        if (REDIRECT_CODES.has(status)) {
+          logger(`${status} ${url.pathname} -> ${String(upstreamRes.headers.location ?? '').slice(0, 200)}`)
         }
-        res.writeHead(upstreamRes.statusCode ?? 502, outHeaders)
-        upstreamRes.pipe(res)
-        if (upstreamRes.statusCode === 302 || upstreamRes.statusCode === 301) {
-          logger(`${upstreamRes.statusCode} ${url.pathname} -> ${String(outHeaders.location ?? '').slice(0, 180)}`)
-        }
-      },
-    )
-    upstream.on('timeout', () => upstream.destroy(new Error('小雅服务响应超时')))
-    upstream.on('error', (error) => {
-      logger(`代理失败：${url.pathname} ${error.message}`)
+        return
+      }
+      throw new Error('内部跳转次数过多')
+    }
+    catch (error) {
+      logger(`代理失败：${url.pathname} ${error instanceof Error ? error.message : String(error)}`)
       if (!res.headersSent) {
         res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' })
         res.end('Bad Gateway')
       }
-    })
-    req.pipe(upstream)
+    }
   })
 }
 

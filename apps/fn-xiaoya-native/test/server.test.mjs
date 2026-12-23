@@ -1042,6 +1042,30 @@ test('STRM 直链代理：丢弃播放器 query，保留 302 直链', async () =
   await new Promise(resolve => upstream.close(resolve))
 })
 
+test('STRM 直链代理：跟随内部 302 后把 CDN 302 交给播放器', async () => {
+  const { createStrmProxyServer } = await import('../app/server/http/strm-proxy.mjs')
+  const final = createServer((req, res) => {
+    res.writeHead(302, { Location: 'https://cdn.example/final.mp4?token=ok' })
+    res.end()
+  })
+  await new Promise(resolve => final.listen(0, '127.0.0.1', resolve))
+  const finalPort = final.address().port
+  const first = createServer((req, res) => {
+    res.writeHead(302, { Location: `http://127.0.0.1:${finalPort}${req.url ?? ''}` })
+    res.end()
+  })
+  await new Promise(resolve => first.listen(0, '127.0.0.1', resolve))
+  const firstPort = first.address().port
+  const proxy = createStrmProxyServer({ upstream: `http://127.0.0.1:${firstPort}`, logger: () => undefined })
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
+  const response = await fetch(`http://127.0.0.1:${proxy.address().port}/d/movie.mp4`, { redirect: 'manual' })
+  assert.equal(response.status, 302)
+  assert.equal(response.headers.get('location'), 'https://cdn.example/final.mp4?token=ok')
+  await new Promise(resolve => proxy.close(resolve))
+  await new Promise(resolve => first.close(resolve))
+  await new Promise(resolve => final.close(resolve))
+})
+
 test('TV Token 模式：ensureTvTokenEndpoint 不覆盖扫码写入的地址', async () => {
   const tv = await import('../app/server/auth/tv-token.mjs')
   const manager = await import('../app/server/docker/manager.mjs')
