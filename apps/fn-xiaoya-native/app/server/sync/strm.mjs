@@ -93,8 +93,29 @@ export function replaceLocalStrmFile(localPath, from, to) {
  * @returns {{total:number,done:number,changed:number,failed:number}}
  */
 export async function replaceLocalStrmFiles(mediaBase, from, to, onProgress, signal = null, onFile = null) {
-  const files = []
-  const walk = (dir) => {
+  const total = await countStrmFiles(mediaBase, signal)
+  let done = 0
+  let changed = 0
+  let failed = 0
+  await visitStrmFiles(mediaBase, signal, async (file) => {
+    if (signal?.aborted) throw new Error('替换已停止')
+    const result = replaceLocalStrmFile(file, from, to)
+    if (result.ok) done += 1
+    else failed += 1
+    if (result.ok && result.changed) changed += 1
+    onFile?.({ file: relative(mediaBase, file), ...result })
+    onProgress?.({ done: done + failed, total, changed, failed })
+    // 分批让出事件循环，页面才能收到进度/停止请求
+    if ((done + failed) % 20 === 0) await new Promise(resolve => setImmediate(resolve))
+  })
+  return { total, done, changed, failed }
+}
+
+/** 递归统计 strm 数量，不保留文件路径，避免大媒体库占用数百 MB 内存。 */
+async function countStrmFiles(mediaBase, signal) {
+  let total = 0
+  let visited = 0
+  const walk = async (dir) => {
     if (signal?.aborted) return
     let names
     try {
@@ -106,26 +127,46 @@ export async function replaceLocalStrmFiles(mediaBase, from, to, onProgress, sig
     for (const item of names) {
       if (signal?.aborted) return
       const full = join(dir, item.name)
-      if (item.isDirectory()) walk(full)
-      else if (item.isFile() && item.name.toLowerCase().endsWith('.strm')) files.push(full)
+      if (item.isDirectory()) {
+        await walk(full)
+      }
+      else if (item.isFile() && item.name.toLowerCase().endsWith('.strm')) {
+        total += 1
+      }
+      visited += 1
+      if (visited % 200 === 0) await new Promise(resolve => setImmediate(resolve))
     }
   }
-  walk(mediaBase)
-  let done = 0
-  let changed = 0
-  let failed = 0
-  for (const file of files) {
-    if (signal?.aborted) throw new Error('替换已停止')
-    const result = replaceLocalStrmFile(file, from, to)
-    if (result.ok) done += 1
-    else failed += 1
-    if (result.ok && result.changed) changed += 1
-    onFile?.({ file: relative(mediaBase, file), ...result })
-    onProgress?.({ done: done + failed, total: files.length, changed, failed })
-    // 分批让出事件循环，页面才能收到进度/停止请求
-    if ((done + failed) % 20 === 0) await new Promise(resolve => setImmediate(resolve))
+  await walk(mediaBase)
+  return total
+}
+
+/** 递归访问 strm；回调完成后立即释放路径，不构建全量数组。 */
+async function visitStrmFiles(mediaBase, signal, visit) {
+  let visited = 0
+  const walk = async (dir) => {
+    if (signal?.aborted) return
+    let names
+    try {
+      names = readdirSync(dir, { withFileTypes: true })
+    }
+    catch {
+      return
+    }
+    for (const item of names) {
+      if (signal?.aborted) return
+      const full = join(dir, item.name)
+      if (item.isDirectory()) {
+        await walk(full)
+      }
+      else if (item.isFile() && item.name.toLowerCase().endsWith('.strm')) {
+        await visit(full)
+      }
+      visited += 1
+      if (visited % 200 === 0) await new Promise(resolve => setImmediate(resolve))
+    }
   }
-  return { total: files.length, done, changed, failed }
+  await walk(mediaBase)
 }
 
 function readdirNames(dir) {
