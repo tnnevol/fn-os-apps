@@ -54,6 +54,7 @@ jobs:
     name: Build ${{ matrix.app }}
     needs: discover
     runs-on: ubuntu-latest
+    environment: fnpack
     strategy:
       fail-fast: false
       matrix:

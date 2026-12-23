@@ -5,7 +5,7 @@ GitHub Actions 配置位于 `.github/workflows/build-release.yml`，由版本 Ta
 ## 构建流程
 
 1. 扫描 `apps/`，发现包含 `manifest` 的应用。
-2. 恢复或下载并验证固定版本的 `fnpack` **1.3.3**，再从 GitHub Secrets
+2. 恢复或下载并验证固定版本的 `fnpack` **1.3.3**，再从 GitHub `fnpack` environment 的 Secrets
    （`FNPACK_DEVELOPER_KEY`、`FNPACK_DEVELOPER_CERT`）现场导入开发者证书并执行
    `fnpack cert status` 自检。
 3. 通过根 `build` 任务的 FPK 模式为每个应用并行执行编译：`pnpm exec fn-apps-cli build --fpk --app <appname>`。
@@ -28,7 +28,7 @@ git push origin v<版本号>
 
 推送 `v*` Tag 后，Actions 会自动开始构建。构建失败时，优先查看对应矩阵应用的 `Build FPK` 步骤和 fnpack 输出。
 
-发布仓库需要在 GitHub Actions Secrets 中配置 `FNPACK_DEVELOPER_KEY` 与
+发布仓库需要在 GitHub Actions 的 `fnpack` environment 中配置 `FNPACK_DEVELOPER_KEY` 与
 `FNPACK_DEVELOPER_CERT`；缺失或证书无效时，`Import developer certificate` 步骤会阻断发布。
 
 ## 新增应用检查

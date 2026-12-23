@@ -168,8 +168,8 @@ git push origin v<版本号>
 pnpm exec fn-apps-cli build --fpk --app <app-name>
 ```
 
-构建前先恢复 `~/.cache/fnpack-bin/fnpack` 缓存（未命中才下载 1.3.3），再从
-`FNPACK_DEVELOPER_KEY` 与 `FNPACK_DEVELOPER_CERT` 写入临时文件并执行
+构建前先恢复 `~/.cache/fnpack-bin/fnpack` 缓存（未命中才下载 1.3.3），再从 `fnpack`
+environment 的 `FNPACK_DEVELOPER_KEY` 与 `FNPACK_DEVELOPER_CERT` 写入临时文件并执行
 `fnpack cert import`，随后 `fnpack cert status` 自检。证书属于私钥，不能进入 Actions cache。
 `fn-apps-cli build` 产出 `.fpk` 后还会校验包内同时存在 `META-INF/signature.json` 与
 `META-INF/developer.crt`，未签名产物直接构建失败。详见 [CI 构建](/build/ci) 与
