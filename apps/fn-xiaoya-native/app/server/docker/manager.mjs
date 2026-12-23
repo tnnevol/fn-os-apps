@@ -12,7 +12,7 @@ import { isAbsolute, join, relative } from 'node:path'
 import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot, stateDir } from '../paths.mjs'
 import { hostProbeUrl, probeTvToken } from '../auth/health-check.mjs'
 import { readConfig, readSecret } from '../config/store.mjs'
-import { sortLogLines } from '../logs/app-log.mjs'
+import { appendAppLog, sortLogLines } from '../logs/app-log.mjs'
 import { ensureDockerAddress } from '../config/sign.mjs'
 import { checkPorts, localAddress } from '../system/net.mjs'
 import { AppError, badRequest, conflict, serverError } from '../http/respond.mjs'
@@ -1263,6 +1263,16 @@ export async function composeStatus() {
  * @returns {Promise<{action: string, message: string}>} 操作结果
  */
 export async function composeAction(action) {
+  try {
+    return await composeActionInner(action)
+  }
+  catch (error) {
+    appendAppLog(`Compose ${action} 失败：${error instanceof Error ? error.message : String(error)}`, 'compose')
+    throw error
+  }
+}
+
+async function composeActionInner(action) {
   if (!['start', 'stop', 'clear'].includes(action)) {
     throw badRequest(`不支持的操作：${action}`, '仅支持启动全部、停止全部、清除全部')
   }
