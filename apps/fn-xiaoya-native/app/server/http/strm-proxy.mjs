@@ -110,13 +110,22 @@ function parseLocation(text) {
  * 小雅把 /d 重定向到 172.20.0.x:45678，该端口只在容器网络命名空间内可用；
  * 宿主机上的 Node 进程无法直接访问，因此用 docker exec 在容器内取 302。
  */
-async function resolveInternalViaContainer(location, logger) {
+async function resolveInternalViaContainer(location, logger, headers = {}) {
   // 保留容器自身 IP（如 172.20.0.3:45678）；该端口不一定绑定 127.0.0.1。
   const target = new URL(location)
   const url = target.toString()
+  const userAgent = typeof headers['user-agent'] === 'string' ? headers['user-agent'] : ''
   const attempts = [
-    ['curl', '-sS', '-D', '-', '-o', '/dev/null', '--max-time', '20', url],
-    ['wget', '--server-response', '--spider', '--timeout=20', '--tries=1', url],
+    [
+      'curl', '-sS', '-D', '-', '-o', '/dev/null', '--max-time', '20',
+      ...(userAgent === '' ? [] : ['-H', `User-Agent: ${userAgent}`]),
+      url,
+    ],
+    [
+      'wget', '--server-response', '--spider', '--timeout=20', '--tries=1',
+      ...(userAgent === '' ? [] : [`--user-agent=${userAgent}`]),
+      url,
+    ],
   ]
   for (const command of attempts) {
     try {
@@ -203,7 +212,7 @@ export function createStrmProxyServer(options = {}) {
           if (isPrivateHost(next.hostname) && next.host !== target.host) {
             logger(`跟随内部跳转：${target.host} -> ${next.host}${next.pathname}`)
             upstreamRes.resume()
-            const resolved = await resolveInternal(next, logger)
+            const resolved = await resolveInternal(next, logger, headers)
             if (resolved !== '') {
               res.writeHead(302, { Location: resolved })
               res.end()
