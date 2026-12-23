@@ -234,7 +234,9 @@ export function fetchComposeStatus() {
 export function composeAction(action: 'start' | 'stop' | 'clear') {
   return request.post<ApiEnvelope<{ action: string; message: string }>>({
     url: '/api/compose/action',
-    data: { action }
+    data: { action },
+    // compose up 首次创建容器可能超过默认 15 秒，不能被前端超时误判为失败
+    timeout: 600_000
   })
 }
 
