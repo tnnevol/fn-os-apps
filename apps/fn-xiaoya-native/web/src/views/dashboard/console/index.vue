@@ -218,7 +218,7 @@
     />
 
     <ElRow :gutter="20">
-      <ElCol :xs="24" :sm="12" :lg="6">
+      <ElCol :xs="24" :sm="12" :lg="8">
         <GlassPanel title="小雅服务">
           <div class="metric">
             <span class="metric__value">{{ service?.running ? '运行中' : '已停止' }}</span>
@@ -238,7 +238,7 @@
         </GlassPanel>
       </ElCol>
 
-      <ElCol :xs="24" :sm="12" :lg="6">
+      <ElCol :xs="24" :sm="12" :lg="8">
         <GlassPanel title="TV 连接器">
           <div class="metric">
             <span class="metric__value">{{ tvStatus?.running ? '运行中' : '未启动' }}</span>
@@ -253,7 +253,7 @@
         </GlassPanel>
       </ElCol>
 
-      <ElCol :xs="24" :sm="12" :lg="6">
+      <ElCol :xs="24" :sm="12" :lg="8">
         <GlassPanel title="115 清理服务">
           <div class="metric">
             <span class="metric__value">{{ cleaner?.running ? '运行中' : '未启动' }}</span>
@@ -268,7 +268,7 @@
         </GlassPanel>
       </ElCol>
 
-      <ElCol :xs="24" :sm="12" :lg="6">
+      <ElCol :xs="24" :sm="12" :lg="8">
         <GlassPanel title="STRM 播放代理">
           <div class="metric">
             <span class="metric__value">{{
@@ -289,7 +289,7 @@
         </GlassPanel>
       </ElCol>
 
-      <ElCol :xs="24" :sm="12" :lg="6">
+      <ElCol :xs="24" :sm="12" :lg="8">
         <GlassPanel title="账号授权">
           <div class="metric">
             <span class="metric__value">{{ authConfigured > 0 ? '已配置' : '未配置' }}</span>
@@ -302,7 +302,7 @@
         </GlassPanel>
       </ElCol>
 
-      <ElCol :xs="24" :sm="12" :lg="6">
+      <ElCol :xs="24" :sm="12" :lg="8">
         <GlassPanel title="元数据任务">
           <div class="metric">
             <span class="metric__value">{{
