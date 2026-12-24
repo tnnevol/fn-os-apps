@@ -839,13 +839,20 @@ async function runStrmReplaceTask(task) {
       total: progress.total,
       changed: progress.changed,
       failed: progress.failed,
+      skipped: progress.skipped,
       progress: progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 100,
       message: `已处理 ${progress.done}/${progress.total}`,
     })
   }, controller.signal, (file) => {
     if (!file.ok) {
-      pendingTaskLogs.push(`替换失败：${file.file}（${file.reason ?? '未知错误'}）`)
-      pendingAppLogs.push(`失败：${file.file}（${file.reason ?? '未知错误'}）`)
+      if (file.skipped) {
+        pendingTaskLogs.push(`跳过（无权限）：${file.file}`)
+        pendingAppLogs.push(`跳过（无权限）：${file.file}`)
+      }
+      else {
+        pendingTaskLogs.push(`替换失败：${file.file}（${file.reason ?? '未知错误'}）`)
+        pendingAppLogs.push(`失败：${file.file}（${file.reason ?? '未知错误'}）`)
+      }
     }
     else if (file.changed === true) {
       pendingTaskLogs.push(`已替换：${file.file}`)
@@ -855,8 +862,8 @@ async function runStrmReplaceTask(task) {
   })
   flushFileLogs()
   if (controller.signal.aborted) throw new CancelledError()
-  log(task, `STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个`)
-  appendAppLog(`STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个`, 'strm')
+  log(task, `STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个，跳过无权限 ${result.skipped} 个`)
+  appendAppLog(`STRM 批量替换完成：共 ${result.total} 个，替换 ${result.changed} 个，失败 ${result.failed} 个，跳过无权限 ${result.skipped} 个`, 'strm')
   patch(task, {
     status: 'succeeded',
     stage: 'completed',
@@ -864,6 +871,7 @@ async function runStrmReplaceTask(task) {
     total: result.total,
     changed: result.changed,
     failed: result.failed,
+    skipped: result.skipped,
     progress: 100,
     message: '批量替换完成',
     finishedAt: Date.now(),

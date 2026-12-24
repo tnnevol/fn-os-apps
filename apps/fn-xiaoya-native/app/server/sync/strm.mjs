@@ -80,6 +80,10 @@ export async function replaceLocalStrmFile(localPath, from, to) {
   }
   catch (error) {
     if (error?.code === 'ENOENT') return { ok: false, reason: 'missing' }
+    // 权限不足属于可跳过的目录内容，交给任务统计，不让单个文件中断整批任务。
+    if (error?.code === 'EACCES' || error?.code === 'EPERM') {
+      return { ok: false, skipped: true, reason: 'permission denied' }
+    }
     return { ok: false, reason: error instanceof Error ? error.message : String(error) }
   }
 }
@@ -90,28 +94,30 @@ export async function replaceLocalStrmFile(localPath, from, to) {
  * @param {string} mediaBase 本地 xiaoya 根
  * @param {string} from 原前缀
  * @param {string} to 新前缀
- * @param {(progress:{done:number,total:number,changed:number,failed:number})=>void} [onProgress]
+ * @param {(progress:{done:number,total:number,changed:number,failed:number,skipped:number})=>void} [onProgress]
  * @param {AbortSignal|null} [signal]
  * @param {(result:{file:string,ok:boolean,changed?:boolean,originalSize?:number,reason?:string})=>void} [onFile]
- * @returns {{total:number,done:number,changed:number,failed:number}}
+ * @returns {{total:number,done:number,changed:number,failed:number,skipped:number}}
  */
 export async function replaceLocalStrmFiles(mediaBase, from, to, onProgress, signal = null, onFile = null) {
   const total = await countStrmFiles(mediaBase, signal)
   let done = 0
   let changed = 0
   let failed = 0
+  let skipped = 0
   await visitStrmFiles(mediaBase, signal, async (file) => {
     if (signal?.aborted) throw new Error('替换已停止')
     const result = await replaceLocalStrmFile(file, from, to)
     if (result.ok) done += 1
+    else if (result.skipped) skipped += 1
     else failed += 1
     if (result.ok && result.changed) changed += 1
     onFile?.({ file: relative(mediaBase, file), ...result })
-    onProgress?.({ done: done + failed, total, changed, failed })
+    onProgress?.({ done: done + failed + skipped, total, changed, failed, skipped })
     // 分批让出事件循环，页面才能收到进度/停止请求
-    if ((done + failed) % 20 === 0) await new Promise(resolve => setImmediate(resolve))
+    if ((done + failed + skipped) % 20 === 0) await new Promise(resolve => setImmediate(resolve))
   })
-  return { total, done, changed, failed }
+  return { total, done: done + failed + skipped, changed, failed, skipped }
 }
 
 /** 递归统计 strm 数量，不保留文件路径，避免大媒体库占用数百 MB 内存。 */
