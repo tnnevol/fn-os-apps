@@ -5,6 +5,7 @@
  * 避免多处各写一套「替换 + 生成 meta」逻辑。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { readdir as readdirAsync } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -119,7 +120,7 @@ async function countStrmFiles(mediaBase, signal) {
     if (signal?.aborted) return
     let names
     try {
-      names = readdirSync(dir, { withFileTypes: true })
+      names = await readdirAsync(dir, { withFileTypes: true })
     }
     catch {
       return
@@ -148,7 +149,7 @@ async function visitStrmFiles(mediaBase, signal, visit) {
     if (signal?.aborted) return
     let names
     try {
-      names = readdirSync(dir, { withFileTypes: true })
+      names = await readdirAsync(dir, { withFileTypes: true })
     }
     catch {
       return
