@@ -155,11 +155,23 @@ export function startSync() {
   activeController = new AbortController()
   log(`开始同步，目录：${config.paths.join('、')}`)
 
-  // 后台执行，不阻塞 HTTP 响应
-  void runSync(mediaBase, config, activeController.signal).finally(() => {
-    running = null
-    activeController = null
-  })
+  // 后台执行，不阻塞 HTTP 响应。runSync 内部已 try/catch，这里再兜底
+  // 一次：finally 或状态写入异常也不能变成未处理的 Promise rejection。
+  void runSync(mediaBase, config, activeController.signal)
+    .catch((error) => {
+      const message = error instanceof Error ? error.message : String(error)
+      try {
+        log(`同步任务异常：${message}`)
+        writeState({ status: 'failed', stage: 'failed', finishedAt: Date.now(), message })
+      }
+      catch {
+        // 状态写入也失败时不再抛出，避免后台 Promise 未捕获
+      }
+    })
+    .finally(() => {
+      running = null
+      activeController = null
+    })
 
   return readSyncState()
 }
