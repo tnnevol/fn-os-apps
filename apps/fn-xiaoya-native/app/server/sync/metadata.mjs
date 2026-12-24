@@ -23,7 +23,7 @@
  * 只依赖 Node 内置能力（fetch + 正则解析），不引入 Python/bs4，
  * 避免在目标 NAS 上多装一套运行时。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { readdir as readdirAsync, unlink as unlinkAsync, writeFile as writeFileAsync } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { badRequest } from '../http/respond.mjs'
@@ -611,14 +611,3 @@ export async function pruneMeta(mediaBase, dirs = null) {
   await walk(mediaBase)
   return removed
 }
-
-/** 安全列目录（供 pruneMeta 使用）。 */
-function readdirNames(dir) {
-  try {
-    return readdirSync(dir)
-  }
-  catch {
-    return []
-  }
-}
-
