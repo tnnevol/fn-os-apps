@@ -99,14 +99,39 @@ export async function runDockerRaw(args) {
 }
 
 
-function runDocker(args, { timeoutMs = 120_000, onOutput = null } = {}) {
+function runDocker(args, { timeoutMs = 120_000, onOutput = null, signal = null } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
-    const timer = setTimeout(() => {
+    let settled = false
+    let aborted = false
+    let timer = null
+    const onAbort = () => {
+      if (aborted) return
+      aborted = true
+      child.kill('SIGTERM')
+      setTimeout(() => {
+        if (!settled) child.kill('SIGKILL')
+      }, 2000).unref?.()
+    }
+    const cleanup = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const fail = (error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(error)
+    }
+    if (signal !== null) {
+      if (signal.aborted) onAbort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    }
+    timer = setTimeout(() => {
       child.kill('SIGKILL')
-      reject(serverError('Docker 命令超时', '请检查 Docker 服务是否响应，稍后重试'))
+      fail(serverError('Docker 命令超时', '请检查 Docker 服务是否响应，稍后重试'))
     }, timeoutMs)
 
     child.stdout.on('data', (chunk) => {
@@ -118,11 +143,16 @@ function runDocker(args, { timeoutMs = 120_000, onOutput = null } = {}) {
       onOutput?.(chunk.toString(), 'stderr')
     })
     child.on('error', (error) => {
-      clearTimeout(timer)
-      reject(normalizeDockerSpawnError(error))
+      fail(normalizeDockerSpawnError(error))
     })
     child.on('close', (code) => {
-      clearTimeout(timer)
+      if (settled) return
+      settled = true
+      cleanup()
+      if (aborted) {
+        reject(signal?.reason instanceof Error ? signal.reason : new Error('任务已取消'))
+        return
+      }
       resolve({ code: code ?? -1, stdout, stderr })
     })
   })
@@ -1126,10 +1156,12 @@ export async function alistLogs(tail = 200, service = 'alist') {
  * @param {string} options.mediaRoot 媒体根目录（容器内挂到 /media）
  * @param {string} options.workdir 相对 /media 的工作目录，如 'xiaoya'
  * @param {string|null} options.member 可选成员过滤，如 '电影/*'
+ * @param {AbortSignal|null} [options.signal] 取消信号
  * @returns {Promise<{code: number, stdout: string, stderr: string}>} 容器输出
  */
-export async function extractWithGlue({ archive, mediaRoot, workdir, member = null }) {
+export async function extractWithGlue({ archive, mediaRoot, workdir, member = null, signal = null }) {
   const GLUE_IMAGE = 'xiaoyaliu/glue:latest'
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('任务已取消')
 
   // 压缩包必须位于媒体目录下：容器只挂载了它，路径之外无法访问
   const relArchive = relative(mediaRoot, archive)
@@ -1176,19 +1208,35 @@ export async function extractWithGlue({ archive, mediaRoot, workdir, member = nu
    * 直接 `docker pull` 即使本地已有镜像也会联网校验，离线或 Docker Hub
    * 不可达时整次解压失败（真机就是这样：镜像明明在本地，pull 却超时）。
    */
-  const local = await runDocker(['image', 'inspect', GLUE_IMAGE], { timeoutMs: 10_000 })
-  if (local.code !== 0) {
-    const pull = await runDocker(['pull', GLUE_IMAGE], { timeoutMs: 10 * 60 * 1000 })
-    if (pull.code !== 0) {
-      const reason = firstLine(pull.stderr) || '拉取失败（原因未知）'
-      throw serverError(
-        `解压镜像拉取失败：${reason}`,
-        `请确认 NAS 能访问 Docker Hub 后重试；如已配置镜像加速请检查加速地址。镜像：${GLUE_IMAGE}`,
-      )
-    }
-  }
+  await ensureGlueImage(GLUE_IMAGE, signal)
 
-  return runDocker(args, { timeoutMs: 30 * 60 * 1000 })
+  let result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal })
+  /*
+   * 某些 Docker 版本在 image inspect 与 run 之间存在竞态（例如首次拉取
+   * 刚完成但本地索引尚未刷新）。如果 run 明确报找不到镜像，再拉一次并重试，
+   * 避免首次解压因镜像缓存状态直接失败。
+   */
+  if (result.code !== 0 && /(?:Unable to find image|No such image|pull access denied|manifest unknown)/i.test(`${result.stderr}\n${result.stdout}`)) {
+    await ensureGlueImage(GLUE_IMAGE, signal, true)
+    result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal })
+  }
+  return result
+}
+
+/** 确保 glue 镜像可用；forcePull 用于首次 run 报找不到镜像后的重试。 */
+async function ensureGlueImage(image, signal = null, forcePull = false) {
+  if (!forcePull) {
+    const local = await runDocker(['image', 'inspect', image], { timeoutMs: 10_000, signal })
+    if (local.code === 0) return
+  }
+  const pull = await runDocker(['pull', image], { timeoutMs: 10 * 60 * 1000, signal })
+  if (pull.code !== 0) {
+    const reason = firstLine(pull.stderr) || '拉取失败（原因未知）'
+    throw serverError(
+      `解压镜像拉取失败：${reason}`,
+      `请确认 NAS 能访问 Docker Hub 后重试；如已配置镜像加速请检查加速地址。镜像：${image}`,
+    )
+  }
 }
 
 

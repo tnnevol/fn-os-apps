@@ -761,8 +761,8 @@ export function cancelTask(id) {
     return summary(task)
   }
   cancelRequests.add(id)
-  taskAbortControllers.get(id)?.abort()
-  log(task, '收到取消请求，将在当前阶段结束后停止')
+  taskAbortControllers.get(id)?.abort(new Error('任务已取消'))
+  log(task, '收到取消请求，正在停止当前操作')
   patch(task, { message: '正在取消' })
   return summary(task)
 }
@@ -813,8 +813,8 @@ async function runStrmReplaceTask(task) {
   }
   const base = join(root, 'xiaoya')
   appendAppLog(`STRM 批量替换开始：${base}`, 'strm')
-  const controller = new AbortController()
-  taskAbortControllers.set(task.id, controller)
+  const controller = taskAbortControllers.get(task.id) ?? new AbortController()
+  if (!taskAbortControllers.has(task.id)) taskAbortControllers.set(task.id, controller)
   patch(task, { status: 'running', stage: 'replacing', startedAt: Date.now(), message: '开始扫描本地 strm' })
   log(task, '开始扫描本地 strm 文件')
   let lastProgress = 0
@@ -881,6 +881,8 @@ async function runStrmReplaceTask(task) {
 /** 执行任务主体。 */
 async function runTask(task) {
   runningId = task.id
+  // 解压/下载阶段也需要可取消信号；STRM 任务复用同一 controller。
+  taskAbortControllers.set(task.id, new AbortController())
   patch(task, { status: 'running', stage: 'starting', startedAt: Date.now(), message: '开始执行' })
   try {
     if (task.type === 'strm_replace') {
@@ -903,12 +905,12 @@ async function runTask(task) {
     }
 
     if (task.type === 'download' || task.type === 'download_extract') {
-      await downloadStage(task, pkg)
+      await downloadStage(task, pkg, taskAbortControllers.get(task.id)?.signal)
       checkpoint(task)
     }
 
     if (task.type !== 'download') {
-      await extractStage(task, pkg)
+      await extractStage(task, pkg, taskAbortControllers.get(task.id)?.signal)
       checkpoint(task)
     }
 
@@ -945,7 +947,7 @@ async function runTask(task) {
  * 用内置 fetch 流式写盘，并按 Range 续传：
  * 元数据动辄数 GB，断线重下对用户不可接受。
  */
-async function downloadStage(task, pkg) {
+async function downloadStage(task, pkg, signal = null) {
   const archive = archivePathFor(pkg.name)
   const partial = `${archive}.part`
 
@@ -992,7 +994,7 @@ async function downloadStage(task, pkg) {
    */
   let response
   try {
-    response = await fetch(url, { headers, redirect: 'follow' })
+    response = await fetch(url, { headers, redirect: 'follow', signal })
   }
   catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
@@ -1421,7 +1423,7 @@ function alistBaseUrl() {
 }
 
 /** 解压阶段。 */
-async function extractStage(task, pkg) {
+async function extractStage(task, pkg, signal = null) {
   const archive = archivePathFor(pkg.name)
   if (!existsSync(archive)) throw new Error('压缩包不存在，请先下载')
   if (existsSync(`${archive}.aria2`) || existsSync(`${archive}.part`)) {
@@ -1446,6 +1448,7 @@ async function extractStage(task, pkg) {
 
   let done = 0
   for (const dir of batches) {
+    if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new CancelledError()
     checkpoint(task)
     const label = dir === null ? '全部目录' : dir
     log(task, `解压 ${pkg.name} → ${label}`)
@@ -1455,7 +1458,7 @@ async function extractStage(task, pkg) {
       message: `正在解压：${label}`,
     })
     if (sevenZip !== null) {
-      await runSevenZip(sevenZip, archive, targetRoot, dir, task)
+      await runSevenZip(sevenZip, archive, targetRoot, dir, task, signal)
     }
     else {
       // 宿主机没有 7z：用官方 glue 容器解压，与上游脚本的默认路径一致。
@@ -1471,6 +1474,7 @@ async function extractStage(task, pkg) {
         workdir: targetRoot,
         member: dir,
         task,
+        signal,
       })
     }
     done += 1
@@ -1507,8 +1511,9 @@ function cleanupConfigStaging() {
  * @param {string} options.workdir 解压目标根（宿主机路径）
  * @param {string|null} options.member 成员过滤
  * @param {object} options.task 任务对象
+ * @param {AbortSignal|null} [options.signal] 取消信号
  */
-async function extractWithGlueContainer({ archive, mediaRoot: root, workdir, member, task }) {
+async function extractWithGlueContainer({ archive, mediaRoot: root, workdir, member, task, signal = null }) {
   const relTarget = relative(root, workdir)
   if (relTarget.startsWith('..') || isAbsolute(relTarget)) {
     throw new Error('解压目标不在媒体目录内，无法用容器解压')
@@ -1521,8 +1526,10 @@ async function extractWithGlueContainer({ archive, mediaRoot: root, workdir, mem
     mediaRoot: root,
     workdir: relTarget,
     member,
+    signal,
   })
 
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new CancelledError()
   if (result.code !== 0) {
     const detail = firstLine(result.stderr) || firstLine(result.stdout) || `退出码 ${result.code}`
     throw new Error(`容器解压失败：${detail}`)
@@ -1553,12 +1560,29 @@ function findSevenZip() {
  * 参数以数组传递，路径含空格或中文时不会被 shell 拆开。
  * 输出按行并入任务日志，便于失败时定位是哪个成员出错。
  */
-function runSevenZip(binary, archive, targetRoot, dir, task) {
+function runSevenZip(binary, archive, targetRoot, dir, task, signal = null) {
   return new Promise((resolve, reject) => {
     const args = ['x', '-aoa', '-y', '-mmt=16', archive, `-o${targetRoot}`]
     if (dir !== null) args.push(dir)
 
     const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    let aborted = false
+    let settled = false
+    const onAbort = () => {
+      if (aborted) return
+      aborted = true
+      child.kill('SIGTERM')
+      setTimeout(() => {
+        if (!settled) child.kill('SIGKILL')
+      }, 2000).unref?.()
+    }
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort)
+    }
+    if (signal !== null) {
+      if (signal.aborted) onAbort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    }
     const onData = (chunk) => {
       const text = chunk.toString()
       // 7z 正常输出极多，只记录关键行，避免日志被刷屏
@@ -1569,7 +1593,22 @@ function runSevenZip(binary, archive, targetRoot, dir, task) {
     }
     child.stdout.on('data', onData)
     child.stderr.on('data', onData)
-    child.on('error', error => reject(new Error(`无法执行 ${binary}：${error.message}`)))
-    child.on('close', code => (code === 0 ? resolve() : reject(new Error(`7z 退出码 ${code}，可能是磁盘空间不足或压缩包损坏`))))
+    child.on('error', (error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(new Error(`无法执行 ${binary}：${error.message}`))
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (aborted) {
+        reject(signal?.reason instanceof Error ? signal.reason : new CancelledError())
+        return
+      }
+      if (code === 0) resolve()
+      else reject(new Error(`7z 退出码 ${code}，可能是磁盘空间不足或压缩包损坏`))
+    })
   })
 }
