@@ -144,7 +144,7 @@ pnpm run build -- --docs
 
 ## 注意事项
 
-- 每个应用**独立版本管理**，不要强行统一版本号
+- 默认每个应用**独立版本管理**，不要强行统一版本号；`fn-xiaoya-native` 例外，版本跟随仓库根版本
 - `manifest` 为 INI 格式，字段对齐靠空格，不要随意修改格式
 - `config/privilege` 中 `username`/`groupname` 使用 `docker-<appname>` 前缀
 - 入口配置（`app/ui/config`）根据应用形态选择 `type: "url"` 或 `type: "iframe"`，Native 网关应用可以使用 iframe
