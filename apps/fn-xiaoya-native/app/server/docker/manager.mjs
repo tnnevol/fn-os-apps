@@ -8,6 +8,7 @@
  */
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { alistContainer, composeDir, composeProject, configDir, embyConfigDir, ensureDirs, mediaRoot, stateDir } from '../paths.mjs'
@@ -1171,8 +1172,9 @@ export async function extractWithGlue({ archive, mediaRoot, workdir, member = nu
 
   // 工作目录收敛成相对路径，避免 ../ 逃出 /media
   const safeWorkdir = String(workdir ?? '').replace(/\.\./g, '').replace(/^\/+/, '')
+  const containerName = `fn-xiaoya-glue-${process.pid}-${randomUUID().slice(0, 8)}`
   const args = [
-    'run', '--rm',
+    'run', '--rm', '--name', containerName,
     /*
      * 解压容器默认是 root，曾导致媒体目录被写成 root 所有。
      * 与后端进程保持同一应用用户，后续清理/替换才能正常读写。
@@ -1208,19 +1210,33 @@ export async function extractWithGlue({ archive, mediaRoot, workdir, member = nu
    * 直接 `docker pull` 即使本地已有镜像也会联网校验，离线或 Docker Hub
    * 不可达时整次解压失败（真机就是这样：镜像明明在本地，pull 却超时）。
    */
-  await ensureGlueImage(GLUE_IMAGE, signal)
+  try {
+    await ensureGlueImage(GLUE_IMAGE, signal)
 
-  let result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal })
-  /*
-   * 某些 Docker 版本在 image inspect 与 run 之间存在竞态（例如首次拉取
-   * 刚完成但本地索引尚未刷新）。如果 run 明确报找不到镜像，再拉一次并重试，
-   * 避免首次解压因镜像缓存状态直接失败。
-   */
-  if (result.code !== 0 && /(?:Unable to find image|No such image|pull access denied|manifest unknown)/i.test(`${result.stderr}\n${result.stdout}`)) {
-    await ensureGlueImage(GLUE_IMAGE, signal, true)
-    result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal })
+    let result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal })
+    /*
+     * 某些 Docker 版本在 image inspect 与 run 之间存在竞态（例如首次拉取
+     * 刚完成但本地索引尚未刷新）。如果 run 明确报找不到镜像，再拉一次并重试，
+     * 避免首次解压因镜像缓存状态直接失败。
+     */
+    if (result.code !== 0 && /(?:Unable to find image|No such image|pull access denied|manifest unknown)/i.test(`${result.stderr}\n${result.stdout}`)) {
+      await ensureGlueImage(GLUE_IMAGE, signal, true)
+      result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal })
+    }
+    return result
   }
-  return result
+  finally {
+    // runDocker 被取消时只杀 CLI，daemon 里的 --rm 容器可能仍在运行；
+    // 用固定 name 强制清理，确保取消解压不会留下后台 7z 进程。
+    if (signal?.aborted) {
+      try {
+        await runDocker(['rm', '-f', containerName], { timeoutMs: 10_000 })
+      }
+      catch {
+        // 容器未创建或已自动删除时忽略
+      }
+    }
+  }
 }
 
 /** 确保 glue 镜像可用；forcePull 用于首次 run 报找不到镜像后的重试。 */
