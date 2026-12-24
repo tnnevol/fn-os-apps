@@ -1,5 +1,5 @@
 appname               = fn-certd
-version               = 7.2.5
+version               = 7.2.6
 display_name          = Certd
 desc                  = Certd 是自动化证书管理平台，为域名自动申请与续期 SSL 证书
 platform              = x86

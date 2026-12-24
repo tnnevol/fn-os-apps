@@ -1,5 +1,5 @@
 appname               = fn-jellyfin
-version               = 7.2.5
+version               = 7.2.6
 display_name          = Jellyfin
 desc                  = 开源媒体系统，用于集中管理和流式播放影音库
 platform              = x86

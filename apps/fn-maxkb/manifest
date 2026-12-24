@@ -1,5 +1,5 @@
 appname               = fn-maxkb
-version               = 7.2.5
+version               = 7.2.6
 display_name          = MaxKB
 desc                  = 强大易用的企业级智能体平台，支持知识库问答与大模型接入
 platform              = x86
