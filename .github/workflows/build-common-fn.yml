@@ -120,6 +120,20 @@ jobs:
           rm -f "$RUNNER_TEMP/developer.key" "$RUNNER_TEMP/developer.crt"
           fnpack cert status
 
+      # 前端产物 app/ui/dist 不入库，必须在 fnpack 打包前在 CI 现场构建。
+      # 没有 web/package.json 的纯后端应用跳过这一步。
+      - name: Build web assets
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          if [ ! -f web/package.json ]; then
+            echo "No web frontend, skip."
+            exit 0
+          fi
+          cd web
+          npm ci
+          npm run build
+
       - name: Build FPK
         run: pnpm exec fn-apps-cli build --fpk --app "${{ matrix.app }}"
 
