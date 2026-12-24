@@ -37,6 +37,10 @@ node_modules/
 # Node.js 构建产物
 lib/
 
+# 第三方 vendor 库自带 lib 目录，不能被上面的构建产物规则忽略
+!apps/fn-xiaoya-native/app/server/vendor/file-stream-rotator/lib/
+!apps/fn-xiaoya-native/app/server/vendor/file-stream-rotator/lib/**
+
 # Turbo 本地缓存
 .turbo/
 
