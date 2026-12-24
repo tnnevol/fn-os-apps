@@ -95,8 +95,12 @@ jobs:
       - name: Download fnpack
         if: steps.fnpack-cache.outputs.cache-hit != 'true'
         run: |
+          set -euo pipefail
           mkdir -p ~/.cache/fnpack-bin
-          curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VERSION}-linux-amd64" \
+          # 矩阵任务可能同时启动，较早的任务会因缓存尚未保存而走下载分支；
+          # static2.fnnas.com 偶发 TLS/连接失败时不能直接让整个应用构建失败。
+          curl --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 20 \
+            -fsSL "https://static2.fnnas.com/fnpack/fnpack-${FNPACK_VERSION}-linux-amd64" \
             -o ~/.cache/fnpack-bin/fnpack
           chmod +x ~/.cache/fnpack-bin/fnpack
 
