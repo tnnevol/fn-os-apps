@@ -26,6 +26,7 @@
   import SyncPage from '@/views/settings/sync.vue'
   import MediaBrowser from '@/components/media/MediaBrowser.vue'
   import { createTask, deleteArchive, fetchPackageMeta, type MetadataPackage } from '@/api/xiaoya'
+  import { loadAll } from '@/utils/loadAll'
 
   defineOptions({ name: 'MetadataPackages' })
 
@@ -82,8 +83,8 @@
   }
 
   async function load() {
-    // 包/任务/目录统一由共享 store 拉取与保存
-    await Promise.all([xiaoyaStore.refreshMetadata(), xiaoyaStore.refreshMedia()])
+    // 两个接口互相独立；用 allSettled 语义，任一失败不阻塞页面
+    await loadAll([xiaoyaStore.refreshMetadata(), xiaoyaStore.refreshMedia()])
   }
 
   /** 该包当前正在执行/排队的任务。 */

@@ -16,6 +16,7 @@
   import { storeToRefs } from 'pinia'
   import { useRouter } from 'vue-router'
   import { useXiaoyaStore } from '@/store/modules/xiaoya'
+  import { loadAll } from '@/utils/loadAll'
   import { ElMessage } from 'element-plus'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
   import {
@@ -477,9 +478,8 @@
   }
 
   onMounted(async () => {
-    await load()
-    // 目录授权状态由共享 store 提供，切换页面不会丢失
-    void xiaoyaStore.refreshMedia()
+    // 配置和目录授权状态并行加载；loadAll 已逐项捕获异常
+    await loadAll([load(), xiaoyaStore.refreshMedia()])
     /*
      * 不在这里预抓根目录：本页现在和元数据包/STRM 替换同页常驻，
      * 镜像不可达时会在用户还没开始同步前就弹「抓取目录失败/网络异常」，

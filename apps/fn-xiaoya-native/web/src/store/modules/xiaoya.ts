@@ -69,7 +69,12 @@ export const useXiaoyaStore = defineStore('xiaoyaStore', () => {
   }
 
   async function refreshHostOpenSupport() {
-    hostOpenSupported.value = await canOpenHostFiles()
+    try {
+      hostOpenSupported.value = await canOpenHostFiles()
+    } catch {
+      // 能力探测失败不影响其它初始化
+      hostOpenSupported.value = false
+    }
   }
 
   async function refreshAuth() {

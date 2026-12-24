@@ -12,6 +12,7 @@
 <script setup lang="ts">
   import { computed, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref } from 'vue'
   import { useXiaoyaStore } from '@/store/modules/xiaoya'
+  import { loadAll } from '@/utils/loadAll'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { Iphone, Key } from '@element-plus/icons-vue'
   import GlassPanel from '@/components/glass/GlassPanel.vue'
@@ -566,14 +567,13 @@
   }
 
   onMounted(async () => {
-    await loadConfig()
-    // 拉取可选登录端；失败就用内置默认值，不阻断页面
-    try {
-      const apps = await fetch115Apps()
-      qrApps.value = apps.data.apps
-      defaultQrApp.value = apps.data.defaultApp
-      pan.app = apps.data.defaultApp
-    } catch {
+    // 配置和可选登录端并行加载；任一失败不阻断另一个结果
+    const [, appsRes] = await loadAll([loadConfig(), fetch115Apps()])
+    if (appsRes.data) {
+      qrApps.value = appsRes.data.data.apps
+      defaultQrApp.value = appsRes.data.data.defaultApp
+      pan.app = appsRes.data.data.defaultApp
+    } else {
       qrApps.value = [{ value: 'alipaymini', label: '支付宝小程序（推荐）' }]
     }
     // 进入页面查一次凭据状态；二维码状态由 SSE 推送

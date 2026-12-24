@@ -149,7 +149,7 @@
         } else if (operation.status === 'succeeded') {
           composeActionLoading.value = ''
           ElMessage.success(operation.message || 'Compose 操作完成')
-          void Promise.all([loadCompose(), load(), loadTv(), loadCleaner()])
+          void loadAll([loadCompose(), load(), loadTv(), loadCleaner()])
         } else if (operation.status === 'failed') {
           composeActionLoading.value = ''
           ElMessage.error(operation.message || 'Compose 操作失败')
@@ -169,9 +169,10 @@
   async function load() {
     loading.value = true
     try {
-      const [imageRes] = await loadAll([fetchAlistImage()])
-      if (imageRes.data) image.value = imageRes.data.data.image
-      await xiaoyaStore.refreshAlist()
+      // 镜像配置和容器状态互不依赖，合并在同一个 allSettled 中并行加载
+      await loadAll([fetchAlistImage(), xiaoyaStore.refreshAlist()]).then(([imageRes]) => {
+        if (imageRes.data) image.value = imageRes.data.data.image
+      })
     } finally {
       loading.value = false
     }
@@ -225,7 +226,7 @@
     try {
       const res = await tvConnectorAction(action)
       ElMessage.success(res.data.message)
-      await Promise.all([loadTv(), loadCompose()])
+      await loadAll([loadTv(), loadCompose()])
       if (action === 'update') await checkTvImage()
     } finally {
       tvActing.value = false
@@ -285,7 +286,7 @@
     try {
       const res = await cleanerAction(action)
       ElMessage.success(res.data.message)
-      await Promise.all([loadCleaner(), loadCompose()])
+      await loadAll([loadCleaner(), loadCompose()])
     } finally {
       cleanerActing.value = false
       cleanerActionLoading.value = ''
@@ -342,14 +343,9 @@
 
   onMounted(async () => {
     startComposeStream()
-    await load()
-    // 地址用于拼面板链接；失败不影响其它功能，因此不阻断
-    try {
-      const res = await fetchAddresses()
-      addresses.value = res.data
-    } catch {
-      addresses.value = null
-    }
+    // 页面首屏两个独立请求并行加载；allSettled 内部已逐项捕获异常
+    const [, addressRes] = await loadAll([load(), fetchAddresses()])
+    addresses.value = addressRes.data?.data ?? null
     void loadTv()
     void loadCleaner()
     void loadStrmProxy()
