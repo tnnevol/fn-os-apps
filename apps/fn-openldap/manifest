@@ -1,5 +1,5 @@
 appname               = fn-openldap
-version               = 7.2.4
+version               = 7.2.5
 display_name          = OpenLDAP
 desc                  = 开源的 LDAP(Lightweight Directory Access Protocol) 服务软件
 platform              = x86

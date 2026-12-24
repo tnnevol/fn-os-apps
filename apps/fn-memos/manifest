@@ -1,5 +1,5 @@
 appname               = fn-memos
-version               = 7.2.4
+version               = 7.2.5
 display_name          = ${common.displayName}
 desc                  = ${common.desc}
 platform             = x86
