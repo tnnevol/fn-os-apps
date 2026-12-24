@@ -4,7 +4,7 @@
  * 元数据增量同步、STRM 批量替换以及后续维护脚本统一走这里，
  * 避免多处各写一套「替换 + 生成 meta」逻辑。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { readFile as readFileAsync, readdir as readdirAsync, rename as renameAsync, rm as rmAsync, stat as statAsync, writeFile as writeFileAsync } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -18,45 +18,6 @@ export function strmMetaPath(localPath, size) {
 export function transformStrmText(text, from, to) {
   if (from === '' || to === '') return text
   return text.includes(from) ? text.split(from).join(to) : text
-}
-
-/** 清理某 strm 同目录下的全部旧 meta（只删空标记文件）。 */
-export function removeStrmMetas(localPath) {
-  const dir = dirname(localPath)
-  const base = localPath.slice(dir.length + 1)
-  try {
-    for (const name of readdirNames(dir)) {
-      if (name.startsWith(`${base}.`) && name.endsWith('.meta')) {
-        rmSync(join(dir, name), { force: true })
-      }
-    }
-  }
-  catch {
-    // 目录不存在或不可读时忽略
-  }
-}
-
-/** 原子写入文本；临时文件总是清理。 */
-function writeTextAtomic(localPath, text) {
-  const temporary = `${localPath}.${process.pid}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, text, { mode: 0o644 })
-    renameSync(temporary, localPath)
-  }
-  finally {
-    rmSync(temporary, { force: true })
-  }
-}
-
-/** 同步用：写入已替换的 strm，并生成指定远端大小的空 meta。 */
-export async function writeStrmFile(localPath, content, remoteSize, from = '', to = '') {
-  const text = Buffer.isBuffer(content) ? content.toString('utf8') : String(content)
-  const transformed = transformStrmText(text, from, to)
-  mkdirSync(dirname(localPath), { recursive: true })
-  await removeStrmMetasAsync(localPath)
-  await writeTextAtomicAsync(localPath, transformed)
-  await writeFileAsync(strmMetaPath(localPath, remoteSize), '')
-  return { changed: transformed !== text, bytes: Buffer.byteLength(transformed) }
 }
 
 /** 清理旧 meta 的异步版本，避免逐文件同步 readdir 阻塞事件循环。 */
@@ -73,6 +34,19 @@ async function removeStrmMetasAsync(localPath) {
   catch {
     // 目录不存在或不可读时忽略
   }
+}
+
+/**
+ * 同步下载用：写入已替换的 strm，并生成指定远端大小的空 meta。
+ */
+export async function writeStrmFile(localPath, content, remoteSize, from = '', to = '') {
+  const text = Buffer.isBuffer(content) ? content.toString('utf8') : String(content)
+  const transformed = transformStrmText(text, from, to)
+  mkdirSync(dirname(localPath), { recursive: true })
+  await removeStrmMetasAsync(localPath)
+  await writeTextAtomicAsync(localPath, transformed)
+  await writeFileAsync(strmMetaPath(localPath, remoteSize), '')
+  return { changed: transformed !== text, bytes: Buffer.byteLength(transformed) }
 }
 
 /** 异步原子写入文本。 */
@@ -196,13 +170,4 @@ async function visitStrmFiles(mediaBase, signal, visit) {
     }
   }
   await walk(mediaBase)
-}
-
-function readdirNames(dir) {
-  try {
-    return readdirSync(dir)
-  }
-  catch {
-    return []
-  }
 }

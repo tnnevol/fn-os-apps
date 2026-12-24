@@ -24,6 +24,7 @@
  * 避免在目标 NAS 上多装一套运行时。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readdir as readdirAsync, unlink as unlinkAsync, writeFile as writeFileAsync } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { badRequest } from '../http/respond.mjs'
 import { stateDir } from '../paths.mjs'
@@ -533,7 +534,7 @@ export async function syncEntry(mediaBase, entry, config, signal = null, removeM
     const result = await writeStrmFile(localPath, buffer, entry.remoteSize, config.strmFrom, config.strmTo)
     return { path: localPath, bytes: result.bytes, action }
   }
-  writeFileSync(localPath, buffer)
+  await writeFileAsync(localPath, buffer)
   return { path: localPath, bytes: buffer.length, action }
 }
 
@@ -543,19 +544,26 @@ export async function syncEntry(mediaBase, entry, config, signal = null, removeM
  * 线上文件更新后旧 meta 不再匹配，会一直残留；
  * 这里按「同目录下 meta 前缀」清理，避免长期堆积。
  */
-export function pruneMeta(mediaBase, dirs = null) {
+export async function pruneMeta(mediaBase, dirs = null) {
   let removed = 0
   /** 只检查一个目录的直接子文件，不递归。 */
-  const pruneDir = (dir) => {
+  const pruneDir = async (dir) => {
     if (!existsSync(dir)) return
-    for (const name of readdirNames(dir)) {
-      const full = join(dir, name)
+    let entries
+    try {
+      entries = await readdirAsync(dir, { withFileTypes: true })
+    }
+    catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) continue
+      const full = join(dir, entry.name)
       try {
-        if (statSync(full).isDirectory()) continue
         // 形如 x.strm.12345.meta，且对应 strm 已不存在时删除
-        const match = /^(.+\.strm)\.\d+\.meta$/.exec(name)
+        const match = /^(.+\.strm)\.\d+\.meta$/.exec(entry.name)
         if (match && !existsSync(join(dir, match[1]))) {
-          unlinkSync(full)
+          await unlinkAsync(full)
           removed += 1
         }
       }
@@ -569,25 +577,38 @@ export function pruneMeta(mediaBase, dirs = null) {
    * 不再递归遍历整个 xiaoya 树，避免每次同步扫全盘。
    */
   if (dirs !== null) {
-    for (const dir of dirs) pruneDir(join(mediaBase, dir))
+    for (const dir of dirs) await pruneDir(join(mediaBase, dir))
     return removed
   }
   // 兼容直接调用（测试/旧路径）：保留递归行为
-  const walk = (dir) => {
+  const walk = async (dir) => {
     if (!existsSync(dir)) return
-    for (const name of readdirNames(dir)) {
-      const full = join(dir, name)
+    let entries
+    try {
+      entries = await readdirAsync(dir, { withFileTypes: true })
+    }
+    catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        await walk(full)
+        continue
+      }
       try {
-        if (statSync(full).isDirectory()) { walk(full); continue }
-        const match = /^(.+\.strm)\.\d+\.meta$/.exec(name)
-        if (match && !existsSync(join(dir, match[1]))) { unlinkSync(full); removed += 1 }
+        const match = /^(.+\.strm)\.\d+\.meta$/.exec(entry.name)
+        if (match && !existsSync(join(dir, match[1]))) {
+          await unlinkAsync(full)
+          removed += 1
+        }
       }
       catch {
         // 单个文件异常不影响整体清理
       }
     }
   }
-  walk(mediaBase)
+  await walk(mediaBase)
   return removed
 }
 

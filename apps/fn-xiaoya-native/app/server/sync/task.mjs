@@ -9,7 +9,7 @@
  * 否则两条路径同时写媒体目录，用户很难判断是哪边在动。
  */
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir as readdirAsync, rm as rmAsync, rmdir as rmdirAsync, stat as statAsync } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { badRequest, conflict, notFound } from '../http/respond.mjs'
@@ -231,7 +231,7 @@ async function removeStrmMetas(localPath) {
   try {
     for (const name of await readdirAsync(dir)) {
       if (name.startsWith(`${base}.`) && name.endsWith('.meta')) {
-        rmSync(join(dir, name), { force: true })
+        await rmAsync(join(dir, name), { force: true })
       }
     }
   }
@@ -457,7 +457,7 @@ async function runSync(mediaBase, config, signal = null) {
     const touchedDirs = new Set(
       entries.filter(entry => entry.name.toLowerCase().endsWith('.strm')).map(entry => entry.dir)
     )
-    const pruned = pruneMeta(mediaBase, touchedDirs)
+    const pruned = await pruneMeta(mediaBase, touchedDirs)
     if (pruned > 0) log(`删除失效的 strm 标记 ${pruned} 个`)
     log(`同步完成：更新 ${downloaded} 个，失败 ${failed} 个`)
     writeState({
