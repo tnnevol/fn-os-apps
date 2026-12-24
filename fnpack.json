@@ -5529,7 +5529,7 @@
       "distributor_url": "https://github.com/tnnevol/fn-os-apps"
     },
     "fn-xiaoya-native": {
-      "display_name": "小雅 Alist",
+      "display_name": "小雅",
       "desc": "把 all_in_one 脚本的核心能力重构为飞牛原生应用：以非 root 应用用户管理小雅 Alist 容器，提供账号授权、元数据下载解压与运行状态的可视化面板。",
       "platform": [
         "x86"

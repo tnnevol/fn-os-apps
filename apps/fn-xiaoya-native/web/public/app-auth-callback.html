@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>授权结果 — 小雅 Alist</title>
+    <title>授权结果 — 小雅</title>
     <style>
       html,
       body {
@@ -95,7 +95,7 @@
           method: params.get('method') || undefined,
           appName: params.get('appName') || undefined,
           state: params.get('state') || undefined,
-          path,
+          path
         }
       }
 
@@ -121,9 +121,10 @@
         hintEl.textContent = '没有做任何修改，可以关闭本页面。'
       } else {
         titleEl.textContent = '授权未完成'
-        hintEl.textContent = result?.error === 'access_denied'
-          ? '该操作需要管理员权限，可以关闭本页面。'
-          : '可以关闭本页面，回到应用中重试。'
+        hintEl.textContent =
+          result?.error === 'access_denied'
+            ? '该操作需要管理员权限，可以关闭本页面。'
+            : '可以关闭本页面，回到应用中重试。'
       }
 
       // 通知原窗口（同源校验由接收端负责）
