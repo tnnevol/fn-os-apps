@@ -526,11 +526,11 @@ export async function syncEntry(mediaBase, entry, config, signal = null, removeM
   mkdirSync(dirname(localPath), { recursive: true })
   if (isStrm && typeof removeMeta === 'function') {
     // 线上大小/时间变化后旧标记失效，避免同名多个 meta 残留
-    removeMeta(localPath)
+    await removeMeta(localPath)
   }
   if (isStrm) {
     // 统一走 strm 模块：内容替换 + 原子写入 + 生成远端大小 meta
-    const result = writeStrmFile(localPath, buffer, entry.remoteSize, config.strmFrom, config.strmTo)
+    const result = await writeStrmFile(localPath, buffer, entry.remoteSize, config.strmFrom, config.strmTo)
     return { path: localPath, bytes: result.bytes, action }
   }
   writeFileSync(localPath, buffer)

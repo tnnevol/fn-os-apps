@@ -10,6 +10,7 @@
  */
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { readdir as readdirAsync, rm as rmAsync, rmdir as rmdirAsync, stat as statAsync } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { badRequest, conflict, notFound } from '../http/respond.mjs'
 import { appendAppLog } from '../logs/app-log.mjs'
@@ -224,11 +225,11 @@ function isUnderSyncPaths(path, paths) {
 }
 
 /** 删除某 strm 同目录下所有旧 meta（只删空文件，不碰其它文件）。 */
-function removeStrmMetas(localPath) {
+async function removeStrmMetas(localPath) {
   const dir = dirname(localPath)
   const base = basename(localPath)
   try {
-    for (const name of readdirSync(dir)) {
+    for (const name of await readdirAsync(dir)) {
       if (name.startsWith(`${base}.`) && name.endsWith('.meta')) {
         rmSync(join(dir, name), { force: true })
       }
@@ -240,14 +241,14 @@ function removeStrmMetas(localPath) {
 }
 
 /** 删除空父目录，最多回到同步根；非空目录立即停止。 */
-function removeEmptyParents(dir, root) {
+async function removeEmptyParents(dir, root) {
   let current = dir
   while (true) {
     const rel = relative(root, current)
     if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) break
     try {
-      if (readdirSync(current).length > 0) break
-      rmdirSync(current)
+      if ((await readdirAsync(current)).length > 0) break
+      await rmdirAsync(current)
     }
     catch {
       break
@@ -266,16 +267,15 @@ function removeEmptyParents(dir, root) {
  * @param {string} key 相对路径
  * @returns {{removed: boolean, local: string}}
  */
-function removeManagedFile(mediaBase, key) {
+async function removeManagedFile(mediaBase, key) {
   const local = join(mediaBase, key)
   const rel = relative(mediaBase, local)
   if (rel.startsWith('..') || isAbsolute(rel)) return { removed: false, local }
-  if (!existsSync(local)) return { removed: false, local }
   try {
-    if (!statSync(local).isFile()) return { removed: false, local }
-    rmSync(local, { force: true })
-    removeStrmMetas(local)
-    removeEmptyParents(dirname(local), mediaBase)
+    if (!(await statAsync(local)).isFile()) return { removed: false, local }
+    await rmAsync(local, { force: true })
+    await removeStrmMetas(local)
+    await removeEmptyParents(dirname(local), mediaBase)
     return { removed: true, local }
   }
   catch {
@@ -373,7 +373,7 @@ async function runSync(mediaBase, config, signal = null) {
     if (failures.length === 0) {
       for (const key of Object.keys(previous.files ?? {})) {
         if (!isUnderSyncPaths(key, config.paths) || remoteFiles.has(key)) continue
-        const result = removeManagedFile(mediaBase, key)
+        const result = await removeManagedFile(mediaBase, key)
         if (result.removed) {
           removedCount += 1
           log(`移除 ${key}`)
