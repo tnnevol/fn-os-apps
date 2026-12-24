@@ -290,3 +290,5 @@ lastVerified: 2026-12-15
 | 2026-12-23 | 修复 SSE/客户端断开后 catch 分支再次 writeHead 触发 ERR_HTTP_HEADERS_SENT 并杀死应用 |
 
 | 2026-12-23 | 元数据包已下载状态的主按钮改为「重新下载解压」，不再显示「解压」 |
+
+| 2026-12-24 | fn-xiaoya-native 版本改为跟随仓库根版本 7.2.1，后续由统一 bumpp 递增 |
