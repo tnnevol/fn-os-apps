@@ -1,5 +1,5 @@
 appname               = fn-jsonhero
-version               = 7.2.8
+version               = 7.2.9
 display_name          = JSON Hero
 desc                  = JSON Hero 是 JSON 可视化浏览工具，提供树形、列与编辑器多种视图
 platform              = x86

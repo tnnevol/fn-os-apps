@@ -19,7 +19,7 @@ apps/<appname>/
 
 ```ini
 appname               = fn-memos
-version               = 7.2.8
+version               = 7.2.9
 display_name          = Memos
 desc                  = Memos 是一款轻量级、自托管的笔记工具。
 platform              = x86
