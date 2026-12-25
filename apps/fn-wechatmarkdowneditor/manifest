@@ -1,5 +1,5 @@
 appname               = fn-wechatmarkdowneditor
-version               = 7.2.11
+version               = 7.2.12
 display_name          = WeChat Markdown Editor
 desc                  = 一款高度简洁的微信 Markdown 编辑器，支持实时预览与一键复制排版结果
 platform              = x86
