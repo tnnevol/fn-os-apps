@@ -36,6 +36,8 @@ let running = null
 let cancelRequested = false
 /** 用于中断正在进行的 fetch。 */
 let activeController = null
+/** 定时触发时已有同步在跑，等待当前任务结束后再执行一次。 */
+let scheduledQueued = false
 
 /** 同步状态变更事件（供 SSE 推送）。 */
 export const syncEvents = new EventEmitter()
@@ -62,6 +64,7 @@ export function readSyncState() {
       message: raw?.message ?? '',
       stage: raw?.stage ?? 'idle',
       progress: raw?.progress ?? 0,
+      queued: raw?.queued === true,
       logs: Array.isArray(raw?.logs) ? raw.logs : [],
     }
   }
@@ -78,6 +81,7 @@ export function readSyncState() {
       message: '',
       stage: 'idle',
       progress: 0,
+      queued: false,
       logs: [],
     }
   }
@@ -104,6 +108,21 @@ function log(line) {
 /** 是否有同步任务在跑。 */
 export function syncRunning() {
   return running !== null
+}
+
+/**
+ * 定时任务入口：空闲时立即启动；运行中则记录一次排队，绝不并发执行。
+ *
+ * 只保留一个排队标记：同一个同步周期内多次 tick 不会堆出多个任务。
+ */
+export function requestScheduledSync() {
+  if (running === null) return startSync()
+  if (!scheduledQueued) {
+    scheduledQueued = true
+    log('定时同步与当前任务重叠，已加入队列，等待当前任务结束')
+    writeState({ queued: true, message: '当前同步运行中，下一次同步已排队' })
+  }
+  return readSyncState()
 }
 
 /**
@@ -147,6 +166,7 @@ export function startSync() {
     message: '正在扫描线上目录',
     stage: 'scanning',
     progress: 1,
+    queued: false,
     logs: [],
   })
 
@@ -171,6 +191,17 @@ export function startSync() {
     .finally(() => {
       running = null
       activeController = null
+      if (scheduledQueued) {
+        scheduledQueued = false
+        queueMicrotask(() => {
+          try {
+            startSync()
+          }
+          catch (error) {
+            log(`排队同步启动失败：${error instanceof Error ? error.message : String(error)}`)
+          }
+        })
+      }
     })
 
   return readSyncState()
@@ -202,6 +233,7 @@ export function clearSyncHistory() {
     message: '',
     stage: 'idle',
     progress: 0,
+    queued: false,
     logs: [],
   })
 }

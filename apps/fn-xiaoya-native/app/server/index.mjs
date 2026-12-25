@@ -15,6 +15,7 @@ import { recoverInterruptedSync } from './sync/task.mjs'
 import { startExistingContainers, stopExistingContainers } from './docker/manager.mjs'
 import { ensureLogRotator } from './logs/rotation.mjs'
 import { stopStrmProxy } from './http/strm-proxy.mjs'
+import { startScheduler, stopScheduler } from './schedule/runner.mjs'
 
 /** 启动服务。 */
 async function main() {
@@ -30,6 +31,8 @@ async function main() {
   loadTasks()
   // 同步任务状态同样自愈：上次进程退出时可能留下 running
   recoverInterruptedSync()
+  // 启动进程内定时调度器（幂等，避免多个 setInterval 重复触发）
+  startScheduler()
 
   const router = createRouter()
   registerRoutes(router)
@@ -60,6 +63,7 @@ let stopping = false
 async function shutdown(signal) {
   if (stopping) return
   stopping = true
+  stopScheduler()
   console.log(`[fn-xiaoya-native] 收到 ${signal}，停止所有容器...`)
   try {
     await stopExistingContainers()

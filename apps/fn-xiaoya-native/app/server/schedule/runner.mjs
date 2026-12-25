@@ -14,7 +14,7 @@ import { join } from 'node:path'
 
 import { readCleanerConfig, runCleaner } from '../alist/cleaner.mjs'
 import { readSyncConfig } from '../sync/metadata.mjs'
-import { startSync, syncRunning } from '../sync/task.mjs'
+import { requestScheduledSync, syncRunning } from '../sync/task.mjs'
 import { alistAction } from '../docker/manager.mjs'
 import { stateDir } from '../paths.mjs'
 
@@ -36,6 +36,8 @@ function minuteKey(date) {
 
 /** 上一次触发的分钟；进程重启后重置，最多导致重启当分钟多跑一次。 */
 let lastSyncTick = ''
+/** 避免 tick 自身耗时超过 60 秒时叠加执行。 */
+let ticking = false
 
 /** 调度器定时器；null 表示未启动。 */
 let timer = null
@@ -161,6 +163,9 @@ export function writeSchedule(patch) {
   return readSchedule()
 }
 
+/** 上一次触发重启的分钟，防止同一分钟重复重启。 */
+let lastRestartTick = ''
+
 /** 重启容器；失败只记日志，不抛出（不该打断 tick）。 */
 async function runRestart(now) {
   if (minuteKey(now) === lastRestartTick) return
@@ -174,9 +179,6 @@ async function runRestart(now) {
     log(`定时重启失败：${error instanceof Error ? error.message : String(error)}`)
   }
 }
-
-/** 上一次触发重启的分钟，防止同一分钟重复重启。 */
-let lastRestartTick = ''
 
 /**
  * 判断当前时刻是否命中调度。
@@ -214,6 +216,17 @@ function describeSchedule(schedule) {
 
 /** 每分钟执行一次，检查各定时任务是否到点。 */
 async function tick() {
+  if (ticking) return
+  ticking = true
+  try {
+    await tickBody()
+  }
+  finally {
+    ticking = false
+  }
+}
+
+async function tickBody() {
   const now = new Date()
   const { restart } = state
 
@@ -240,13 +253,14 @@ async function tick() {
   // 这里按调度模式判断是否该跑，具体逻辑交给 sync/task.mjs。
   try {
     const syncConfig = readSyncConfig()
-    if (syncConfig.enabled && !syncRunning() && isScheduleDue(syncConfig.schedule, now)
+    if (syncConfig.enabled && isScheduleDue(syncConfig.schedule, now)
       && lastSyncTick !== minuteKey(now)) {
       // 记下本次命中的分钟：tick 每 60 秒一次，同一分钟内若被调用两次
       // （例如上次 tick 稍有延迟），不能重复触发。
       lastSyncTick = minuteKey(now)
       log(`触发定时元数据同步（${describeSchedule(syncConfig.schedule)}）`)
-      startSync()
+      if (syncRunning()) log('当前同步任务仍在运行，本次已加入队列')
+      requestScheduledSync()
     }
   }
   catch (error) {

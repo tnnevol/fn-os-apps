@@ -557,6 +557,8 @@ export interface SyncState {
   stage: string
   /** 0-100 的总体进度 */
   progress: number
+  /** 当前任务运行中时，是否已有下一次定时同步排队 */
+  queued?: boolean
   logs: string[]
   running: boolean
 }
