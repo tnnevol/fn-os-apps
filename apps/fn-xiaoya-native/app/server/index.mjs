@@ -33,6 +33,13 @@ async function main() {
   recoverInterruptedSync()
   // 启动进程内定时调度器（幂等，避免多个 setInterval 重复触发）
   startScheduler()
+  // 普通重启/升级后按用户期望清单恢复已存在的容器；不创建新容器。
+  try {
+    await startExistingContainers()
+  }
+  catch (error) {
+    console.error('[fn-xiaoya-native] 恢复已有容器失败：', error)
+  }
 
   const router = createRouter()
   registerRoutes(router)

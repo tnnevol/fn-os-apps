@@ -1479,11 +1479,26 @@ async function composeActionInner(action) {
  * @returns {Promise<void>}
  */
 export async function startExistingContainers() {
+  const desired = new Set(readDesiredContainers())
+  // 没有 desired 记录时不猜测用户意图，避免把用户手动停止的容器重新拉起。
+  if (desired.size === 0) return
   // 重新生成 compose（不含 restart: unless-stopped），但绝不 up 创建容器
   writeCompose(readAlistImage())
-  const status = await composeStatus()
-  const all = status.containers.map(item => item.name)
-  const names = status.containers.filter(item => !item.running).map(item => item.name)
+  const result = await runDocker([
+    'ps', '-a',
+    '--filter', `label=com.docker.compose.project=${composeProject}`,
+    '--format', '{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.State}}',
+  ], { timeoutMs: 15_000 })
+  if (result.code !== 0) return
+  const all = []
+  const names = []
+  for (const line of result.stdout.split('\n')) {
+    const [name, service, state] = line.split('\t')
+    if (name === undefined) continue
+    if (!desired.has(service) && !desired.has(name)) continue
+    all.push(name)
+    if (state !== 'running') names.push(name)
+  }
   if (all.length === 0) return
   // 旧版本 compose 里的 unless-stopped 会随 Docker 服务自动拉起；
   // 改为由 FPK 应用维护生命周期后，先去掉已有容器的重启策略。

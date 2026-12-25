@@ -64,12 +64,16 @@ if [ -f "${DESIRED_FILE}" ] && command -v docker >/dev/null 2>&1; then
         log "恢复升级前运行的服务：${service}"
         docker compose --project-directory "${COMPOSE_DIR}" -p "fn-xiaoya-native" up -d "${service}" 2>&1 | sed 's/^/[docker] /' || true
     done <"${DESIRED_FILE}"
-    rm -f "${DESIRED_FILE}" "${STATE_FILE}"
+    # desired 清单保留：后续普通重启仍可恢复，不能每次升级后丢掉。
+    rm -f "${STATE_FILE}"
 elif [ -f "${STATE_FILE}" ] && command -v docker >/dev/null 2>&1; then
     while IFS= read -r name; do
         [ -n "${name}" ] || continue
         log "恢复升级前运行的容器：${name}"
-        docker start "${name}" 2>&1 | sed 's/^/[docker] /' || true
+        # upgrade_init 记录的是 compose service 名，不是容器名；
+        # 优先按 service 重建/启动，兼容旧版记录的容器名。
+        docker compose --project-directory "${COMPOSE_DIR}" -p "fn-xiaoya-native" up -d "${name}" 2>&1 | sed 's/^/[docker] /' ||
+            docker start "${name}" 2>&1 | sed 's/^/[docker] /' || true
     done <"${STATE_FILE}"
     rm -f "${STATE_FILE}"
 fi
