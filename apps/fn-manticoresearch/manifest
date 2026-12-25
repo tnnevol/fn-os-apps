@@ -1,5 +1,5 @@
 appname               = fn-manticoresearch
-version               = 7.2.9
+version               = 7.2.10
 display_name          = Manticore Search
 desc                  = Manticore Search 是高性能全文搜索引擎，兼容 Sphinx 并支持 SQL 查询
 platform              = x86
