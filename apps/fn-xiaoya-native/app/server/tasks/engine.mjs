@@ -1445,6 +1445,7 @@ async function extractStage(task, pkg, signal = null) {
   // 所有包都解压到元数据目录根，目标目录已由 targetRootFor 决定
   const selected = []
   const batches = selected.length > 0 ? selected : [null]
+  const onOutput = createExtractionLogger(task)
 
   let done = 0
   for (const dir of batches) {
@@ -1458,7 +1459,7 @@ async function extractStage(task, pkg, signal = null) {
       message: `正在解压：${label}`,
     })
     if (sevenZip !== null) {
-      await runSevenZip(sevenZip, archive, targetRoot, dir, task, signal)
+      await runSevenZip(sevenZip, archive, targetRoot, dir, task, signal, onOutput)
     }
     else {
       // 宿主机没有 7z：用官方 glue 容器解压，与上游脚本的默认路径一致。
@@ -1475,6 +1476,7 @@ async function extractStage(task, pkg, signal = null) {
         member: dir,
         task,
         signal,
+        onOutput,
       })
     }
     done += 1
@@ -1512,8 +1514,9 @@ function cleanupConfigStaging() {
  * @param {string|null} options.member 成员过滤
  * @param {object} options.task 任务对象
  * @param {AbortSignal|null} [options.signal] 取消信号
+ * @param {((chunk: string) => void)|null} [options.onOutput] 解压输出回调
  */
-async function extractWithGlueContainer({ archive, mediaRoot: root, workdir, member, task, signal = null }) {
+async function extractWithGlueContainer({ archive, mediaRoot: root, workdir, member, task, signal = null, onOutput = null }) {
   const relTarget = relative(root, workdir)
   if (relTarget.startsWith('..') || isAbsolute(relTarget)) {
     throw new Error('解压目标不在媒体目录内，无法用容器解压')
@@ -1527,6 +1530,7 @@ async function extractWithGlueContainer({ archive, mediaRoot: root, workdir, mem
     workdir: relTarget,
     member,
     signal,
+    onOutput,
   })
 
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new CancelledError()
@@ -1560,7 +1564,7 @@ function findSevenZip() {
  * 参数以数组传递，路径含空格或中文时不会被 shell 拆开。
  * 输出按行并入任务日志，便于失败时定位是哪个成员出错。
  */
-function runSevenZip(binary, archive, targetRoot, dir, task, signal = null) {
+function runSevenZip(binary, archive, targetRoot, dir, task, signal = null, onOutput = null) {
   return new Promise((resolve, reject) => {
     const args = ['x', '-aoa', '-y', '-mmt=16', archive, `-o${targetRoot}`]
     if (dir !== null) args.push(dir)
@@ -1585,6 +1589,7 @@ function runSevenZip(binary, archive, targetRoot, dir, task, signal = null) {
     }
     const onData = (chunk) => {
       const text = chunk.toString()
+      onOutput?.(text)
       // 7z 正常输出极多，只记录关键行，避免日志被刷屏
       for (const line of text.split('\n')) {
         const trimmed = line.trim()
@@ -1611,4 +1616,30 @@ function runSevenZip(binary, archive, targetRoot, dir, task, signal = null) {
       else reject(new Error(`7z 退出码 ${code}，可能是磁盘空间不足或压缩包损坏`))
     })
   })
+}
+
+/** 把 7z / glue 的进度输出过滤成有限的任务日志。 */
+function createExtractionLogger(task) {
+  let lastAt = 0
+  let lastPercent = -1
+  return (chunk) => {
+    const lines = String(chunk).split(/\r?\n/)
+    for (const raw of lines) {
+      const line = raw.trim()
+      if (line === '') continue
+      const percent = /^(\d+)%/.exec(line)
+      if (percent !== null) {
+        const value = Number(percent[1])
+        if (Date.now() - lastAt >= 2000 || value >= lastPercent + 5) {
+          log(task, `解压进度：${line.slice(0, 160)}`)
+          lastAt = Date.now()
+          lastPercent = value
+        }
+        continue
+      }
+      if (/^(?:Scanning|Extracting|Everything is Ok|Error|ERROR|Cannot|No space|Disk full|Path =|Type =)/.test(line)) {
+        log(task, line.slice(0, 300))
+      }
+    }
+  }
 }

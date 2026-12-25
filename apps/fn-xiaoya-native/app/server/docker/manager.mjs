@@ -1158,9 +1158,10 @@ export async function alistLogs(tail = 200, service = 'alist') {
  * @param {string} options.workdir 相对 /media 的工作目录，如 'xiaoya'
  * @param {string|null} options.member 可选成员过滤，如 '电影/*'
  * @param {AbortSignal|null} [options.signal] 取消信号
+ * @param {((chunk: string, stream: string) => void)|null} [options.onOutput] 实时输出回调
  * @returns {Promise<{code: number, stdout: string, stderr: string}>} 容器输出
  */
-export async function extractWithGlue({ archive, mediaRoot, workdir, member = null, signal = null }) {
+export async function extractWithGlue({ archive, mediaRoot, workdir, member = null, signal = null, onOutput = null }) {
   const GLUE_IMAGE = 'xiaoyaliu/glue:latest'
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('任务已取消')
 
@@ -1213,7 +1214,7 @@ export async function extractWithGlue({ archive, mediaRoot, workdir, member = nu
   try {
     await ensureGlueImage(GLUE_IMAGE, signal)
 
-    let result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal })
+    let result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal, onOutput })
     /*
      * 某些 Docker 版本在 image inspect 与 run 之间存在竞态（例如首次拉取
      * 刚完成但本地索引尚未刷新）。如果 run 明确报找不到镜像，再拉一次并重试，
@@ -1221,7 +1222,7 @@ export async function extractWithGlue({ archive, mediaRoot, workdir, member = nu
      */
     if (result.code !== 0 && /(?:Unable to find image|No such image|pull access denied|manifest unknown)/i.test(`${result.stderr}\n${result.stdout}`)) {
       await ensureGlueImage(GLUE_IMAGE, signal, true)
-      result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal })
+      result = await runDocker(args, { timeoutMs: 30 * 60 * 1000, signal, onOutput })
     }
     return result
   }
