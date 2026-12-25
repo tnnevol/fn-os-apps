@@ -1,6 +1,6 @@
 {
   "name": "@tnnevol/fn-os-apps-docs",
-  "version": "7.2.7",
+  "version": "7.2.8",
   "private": true,
   "description": "VitePress documentation for fn-os-apps.",
   "scripts": {
