@@ -37,7 +37,14 @@
   /** 是否已经加载过：用于区分「首次加载中」与「后台静默刷新」 */
   const loaded = ref(false)
 
-  const logText = computed(() => (detail.value?.logs ?? []).join('\n') || '（暂无日志）')
+  const MAX_LOG_LINES = 200
+  const MAX_LOG_CHARS = 64 * 1024
+  const logText = computed(() => {
+    const lines = (detail.value?.logs ?? []).slice(-MAX_LOG_LINES)
+    let text = lines.join('\n')
+    if (text.length > MAX_LOG_CHARS) text = text.slice(-MAX_LOG_CHARS)
+    return text || '（暂无日志）'
+  })
 
   const TYPE_LABELS: Record<string, string> = {
     download: '下载',

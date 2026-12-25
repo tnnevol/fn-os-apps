@@ -16,7 +16,7 @@ import { watch } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { createChannel, createSession } from '../vendor/better-sse.mjs'
 import { alistLogs, composeEvents, composeOperationState, streamContainerLogs } from '../docker/manager.mjs'
-import { getTask, listTasks, taskEvents } from '../tasks/engine.mjs'
+import { compactTaskLogs, getTask, listTasks, taskEvents } from '../tasks/engine.mjs'
 import { syncEvents, syncSnapshot } from '../sync/task.mjs'
 import { appLogPath, readAppLog } from './app-log.mjs'
 
@@ -299,7 +299,8 @@ function ensureTaskListener() {
 /** 单任务快照（含日志）。 */
 function taskDetailSnapshot(id) {
   try {
-    return { task: getTask(id, { logOffset: 0 }) }
+    const task = getTask(id, { logOffset: 0 })
+    return { task: { ...task, logs: compactTaskLogs(task.logs) } }
   }
   catch {
     return { task: null, missing: true }

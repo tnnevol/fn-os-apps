@@ -40,6 +40,13 @@ import { readStrmReplaceConfig } from '../sync/strm-config.mjs'
 import { replaceLocalStrmFiles } from '../sync/strm.mjs'
 
 const LOG_LIMIT = 400
+/** 单条任务日志最大字符数，避免一条批量文件记录撑爆内存/SSE。 */
+const LOG_MAX_LINE = 2000
+/** 单任务日志总字节上限，超过后从最旧日志开始淘汰。 */
+const LOG_MAX_BYTES = 128 * 1024
+/** 任务详情 SSE 每次只发送最近一段日志，避免高频推送全量日志。 */
+const DETAIL_LOG_LIMIT = 120
+const DETAIL_LOG_BYTES = 64 * 1024
 const MAX_TASKS_KEPT = 50
 
 /**
@@ -270,8 +277,11 @@ function stamp() {
 
 /** 追加环形日志。 */
 function log(task, line) {
-  task.logs.push(`[${stamp()}] ${line}`)
-  if (task.logs.length > LOG_LIMIT) task.logs.splice(0, task.logs.length - LOG_LIMIT)
+  const text = String(line)
+  const clipped = text.length > LOG_MAX_LINE ? `${text.slice(0, LOG_MAX_LINE)}…` : text
+  task.logs.push(`[${stamp()}] ${clipped}`)
+  while (task.logs.length > LOG_LIMIT) task.logs.shift()
+  while (task.logs.length > 1 && Buffer.byteLength(task.logs.join('\n')) > LOG_MAX_BYTES) task.logs.shift()
   task.logSeq = (task.logSeq ?? 0) + 1
   task.updatedAt = Date.now()
   taskEvents.emit('change', task.id)
@@ -341,6 +351,15 @@ export function getTask(id, { logOffset = 0 } = {}) {
   if (task === undefined) throw notFound('任务不存在', '请刷新任务列表')
   const offset = Number.isInteger(logOffset) && logOffset > 0 ? logOffset : 0
   return { ...summary(task), logs: task.logs.slice(offset), logCursor: offset + task.logs.length }
+}
+
+/** 任务详情 SSE 使用的紧凑日志：限制条数和总字节，防止高频推送大数组。 */
+export function compactTaskLogs(logs) {
+  let selected = Array.isArray(logs) ? logs.slice(-DETAIL_LOG_LIMIT) : []
+  while (selected.length > 1 && Buffer.byteLength(selected.join('\n')) > DETAIL_LOG_BYTES) {
+    selected = selected.slice(1)
+  }
+  return selected
 }
 
 /** 是否有任务在运行。 */
