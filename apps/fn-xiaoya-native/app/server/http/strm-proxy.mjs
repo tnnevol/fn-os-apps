@@ -12,7 +12,7 @@
  */
 import { createServer as createHttpServer, request as httpRequest } from 'node:http'
 import { appendAppLog } from '../logs/app-log.mjs'
-import { parseListen, readStrmProxyConfig } from '../config/strm-proxy.mjs'
+import { parseListen, readStrmProxyConfig, writeStrmProxyConfig } from '../config/strm-proxy.mjs'
 import { alistContainer } from '../paths.mjs'
 import { runDockerRaw } from '../docker/manager.mjs'
 
@@ -301,16 +301,21 @@ export async function startStrmProxy(options = {}) {
     server.listen(port, host)
   })
   currentServer = server
-  currentConfig = config
+  currentConfig = { ...config, enabled: true }
+  writeStrmProxyConfig({ ...config, enabled: true })
   logger(`STRM 代理已启动：http://${host}:${port}/d`)
   return strmProxyInfo()
 }
 
 /** 关闭代理（进程退出时可选调用）。 */
-export async function stopStrmProxy() {
+export async function stopStrmProxy({ preserveEnabled = false } = {}) {
   if (currentServer !== null) {
     const server = currentServer
     currentServer = null
     await new Promise(resolve => server.close(resolve))
+  }
+  if (!preserveEnabled) {
+    const config = readStrmProxyConfig()
+    writeStrmProxyConfig({ ...config, enabled: false })
   }
 }

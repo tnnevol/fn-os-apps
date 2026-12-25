@@ -348,6 +348,8 @@ export function clearTasks(statuses: string[] = []) {
 export interface StrmProxyConfig {
   /** 监听地址，格式 host:port */
   listen: string
+  /** 是否在应用启动时自动恢复代理 */
+  enabled?: boolean
 }
 
 export interface StrmProxyState {

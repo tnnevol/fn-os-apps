@@ -14,8 +14,9 @@ import { loadTasks } from './tasks/engine.mjs'
 import { recoverInterruptedSync } from './sync/task.mjs'
 import { startExistingContainers, stopExistingContainers } from './docker/manager.mjs'
 import { ensureLogRotator } from './logs/rotation.mjs'
-import { stopStrmProxy } from './http/strm-proxy.mjs'
+import { startStrmProxy } from './http/strm-proxy.mjs'
 import { startScheduler, stopScheduler } from './schedule/runner.mjs'
+import { readStrmProxyConfig } from './config/strm-proxy.mjs'
 
 /** 启动服务。 */
 async function main() {
@@ -39,6 +40,15 @@ async function main() {
   }
   catch (error) {
     console.error('[fn-xiaoya-native] 恢复已有容器失败：', error)
+  }
+  // STRM 代理是可选的进程内服务；上次显式启动过则随应用恢复。
+  if (readStrmProxyConfig().enabled) {
+    try {
+      await startStrmProxy()
+    }
+    catch (error) {
+      console.error('[fn-xiaoya-native] 恢复 STRM 代理失败：', error)
+    }
   }
 
   const router = createRouter()

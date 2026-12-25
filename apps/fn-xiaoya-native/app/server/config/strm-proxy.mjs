@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { stateDir } from '../paths.mjs'
 
 const FILE = 'strm-proxy.json'
-export const DEFAULT_STRM_PROXY = Object.freeze({ listen: '127.0.0.1:5679' })
+export const DEFAULT_STRM_PROXY = Object.freeze({ listen: '127.0.0.1:5679', enabled: false })
 
 function path() {
   return join(stateDir, FILE)
@@ -42,7 +42,7 @@ export function readStrmProxyConfig() {
       ? raw.listen.trim()
       : `${raw?.host ?? '127.0.0.1'}:${raw?.port ?? 5679}`
     parseListen(listen)
-    return { listen }
+    return { listen, enabled: raw?.enabled === true }
   }
   catch {
     return { ...DEFAULT_STRM_PROXY }
@@ -52,7 +52,12 @@ export function readStrmProxyConfig() {
 export function writeStrmProxyConfig(input = {}) {
   const listen = typeof input.listen === 'string' ? input.listen.trim() : ''
   parseListen(listen)
-  const value = { listen }
+  const previous = readStrmProxyConfig()
+  const value = {
+    listen,
+    // 只改监听地址时保留原有启停状态；显式传入 enabled 才覆盖。
+    enabled: typeof input.enabled === 'boolean' ? input.enabled : previous.enabled,
+  }
   mkdirSync(stateDir, { recursive: true })
   const target = path()
   const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`
